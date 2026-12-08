@@ -432,7 +432,7 @@ class LiveFeed:
         return {"ok": True, "price": float(price), "last_trade_time": node.get("tsInMillis"), "source": "stream"}
 
     # ---- background work ----
-    def _subscribe(self, symbol):
+    def _subscribe(self, symbol): 
         try:
             if self.feed is None:
                 from growwapi import GrowwFeed
