@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trading Terminal Account</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin:0; padding:0; width:100%; background:transparent;
+      color:#20252b; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; }
+    #root { width:100%; max-width:600px; margin:0 auto; background:#fff; border:1px solid #e6eaee;
+      border-radius:14px; padding:18px 20px 16px; box-shadow:0 2px 10px rgba(20,35,45,.035); }
+    .brand { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+    .brand-mark { width:34px; height:34px; border-radius:10px; display:flex; align-items:center;
+      justify-content:center; background:#e8f8f2; color:#00996d; font-size:19px; font-weight:800; }
+    .brand-title { font-size:16px; font-weight:750; letter-spacing:-.3px; }
+    .sub { color:#77818a; font-size:12px; line-height:1.45; margin:0 0 14px; }
+    .tabs { display:flex; gap:6px; padding:4px; border-radius:10px; background:#f4f6f7; margin:12px 0 15px; }
+    .tab { border:0; background:transparent; padding:8px 12px; color:#68727b; border-radius:8px;
+      font-size:12px; font-weight:650; cursor:pointer; flex:1; }
+    .tab.active { color:#087c5e; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+    label { display:block; font-size:12px; font-weight:650; color:#46515a; margin:11px 0 5px; }
+    input { width:100%; border:1px solid #dce2e6; border-radius:8px; padding:10px 11px; color:#20252b;
+      background:#fff; font-size:14px; outline:none; }
+    input:focus { border-color:#00a878; box-shadow:0 0 0 3px rgba(0,168,120,.10); }
+    button.primary { width:100%; border:0; border-radius:9px; background:#00a878; color:white; padding:11px 14px;
+      font-size:13px; font-weight:750; margin-top:15px; cursor:pointer; }
+    button.primary:disabled { opacity:.55; cursor:wait; }
+    button.link { border:0; background:transparent; color:#078563; cursor:pointer; font-size:12px; font-weight:650; padding:7px 0; }
+    .row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+    .notice { display:none; padding:10px 11px; margin:10px 0 2px; border-radius:8px; font-size:12px; line-height:1.45; }
+    .notice.ok { display:block; color:#08734f; background:#eaf8f1; border:1px solid #cceedd; }
+    .notice.err { display:block; color:#a9342a; background:#fff0ee; border:1px solid #f5d2cd; }
+    .fine { color:#89929a; font-size:10px; line-height:1.45; margin-top:12px; }
+    .signed { display:flex; align-items:center; justify-content:space-between; gap:14px; }
+    .identity { min-width:0; }
+    .identity strong { display:block; font-size:13px; }
+    .identity span { display:block; color:#77818a; font-size:11px; margin-top:3px; overflow-wrap:anywhere; }
+    .signed button { flex-shrink:0; background:#f5f7f8; border:1px solid #e1e6e9; color:#46515a;
+      border-radius:8px; padding:8px 12px; font-size:12px; font-weight:650; cursor:pointer; }
+    @media (max-width:480px) { #root{padding:15px 14px;} .tab{padding:8px 7px;} }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div class="brand"><div class="brand-mark">↗</div><div class="brand-title">Trading Terminal Account</div></div>
+    <p class="sub">Sign in with your dashboard email and password first. Then connect your own Groww account separately. Your dashboard password is not your Groww password.</p>
+    <div id="app"></div>
+  </div>
+<script>
+(() => {
+  const root = document.getElementById("app");
+  const state = { url:"", key:"", redirect:"", session:null, recoveryToken:"", mode:"login", busy:false, notice:null };
+  const storageKey = () => `groww-terminal-auth:${new URL(state.url).host}`;
+
+  function send(value) {
+    window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setComponentValue",dataType:"json",value}, "*");
+  }
+  function setHeight(height) {
+    window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height}, "*");
+  }
+  function ready() {
+    window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:componentReady",apiVersion:1}, "*");
+  }
+  function safeParentHash() {
+    try { return window.parent.location.hash || ""; } catch (_) { return window.location.hash || ""; }
+  }
+  function clearParentHash() {
+    try {
+      const w = window.parent;
+      w.history.replaceState(null, "", w.location.pathname + w.location.search);
+    } catch (_) {
+      try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch (_) {}
+    }
+  }
+  function parseRecovery() {
+    const raw = safeParentHash();
+    if (!raw || raw.length < 2) return false;
+    const p = new URLSearchParams(raw.slice(1));
+    const access = p.get("access_token");
+    const type = p.get("type");
+    if (access && (type === "recovery" || type === "signup" || type === "email")) {
+      if (type === "recovery") {
+        state.recoveryToken = access;
+        state.mode = "reset";
+        state.session = {
+          access_token: access,
+          refresh_token: p.get("refresh_token") || "",
+          expires_in: Number(p.get("expires_in") || 3600),
+          expires_at: Math.floor(Date.now()/1000) + Number(p.get("expires_in") || 3600)
+        };
+        clearParentHash();
+        return true;
+      }
+      const session = {
+        access_token: access,
+        refresh_token: p.get("refresh_token") || "",
+        expires_in: Number(p.get("expires_in") || 3600),
+        expires_at: Math.floor(Date.now()/1000) + Number(p.get("expires_in") || 3600)
+      };
+      saveSession(session);
+      clearParentHash();
+      return true;
+    }
+    return false;
+  }
+  async function api(path, method="GET", body=null, accessToken=null) {
+    const headers = {"apikey":state.key, "Content-Type":"application/json"};
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const response = await fetch(`${state.url}/auth/v1/${path}`, {
+      method, headers, body: body === null ? undefined : JSON.stringify(body), credentials:"omit"
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = data.msg || data.message || data.error_description || data.error || `Authentication request failed (${response.status}).`;
+      throw new Error(String(message));
+    }
+    return data;
+  }
+  function saveSession(session) {
+    const now = Math.floor(Date.now()/1000);
+    const normalized = {...session};
+    if (!normalized.expires_at) normalized.expires_at = now + Number(normalized.expires_in || 3600);
+    sessionStorage.setItem(storageKey(), JSON.stringify(normalized));
+    state.session = normalized;
+  }
+  function clearSession() {
+    try { sessionStorage.removeItem(storageKey()); } catch (_) {}
+    state.session = null;
+    state.recoveryToken = "";
+  }
+  function showNotice(message, kind="ok") {
+    state.notice = {message, kind};
+    const box = document.getElementById("notice");
+    if (box) { box.className = `notice ${kind}`; box.textContent = message; }
+  }
+  function render() {
+    if (state.mode === "reset") return renderReset();
+    if (state.session && state.session.access_token) return renderSignedIn();
+    const tabs = `<div class="tabs">
+      <button class="tab ${state.mode==='login'?'active':''}" data-mode="login">Sign in</button>
+      <button class="tab ${state.mode==='signup'?'active':''}" data-mode="signup">Create account</button>
+      <button class="tab ${state.mode==='forgot'?'active':''}" data-mode="forgot">Forgot password</button>
+    </div>`;
+    let form = "";
+    if (state.mode === "login") {
+      form = `<form id="authform"><label for="email">Email address</label><input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
+        <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required placeholder="Your password">
+        <button class="primary" type="submit">Sign in</button></form>`;
+    } else if (state.mode === "signup") {
+      form = `<form id="authform"><label for="email">Email address</label><input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
+        <label for="password">Create password</label><input id="password" type="password" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters">
+        <label for="confirm">Confirm password</label><input id="confirm" type="password" autocomplete="new-password" minlength="8" required placeholder="Re-enter password">
+        <button class="primary" type="submit">Create account</button></form>`;
+    } else {
+      form = `<form id="authform"><label for="email">Email address</label><input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
+        <button class="primary" type="submit">Send password reset email</button></form>`;
+    }
+    root.innerHTML = `${tabs}${form}<div id="notice" class="notice"></div><div class="fine">Your dashboard password is managed by Supabase Authentication. It is not sent to the Streamlit server and is not your Groww password. Use a unique password and keep your Groww API token private.</div>`;
+    root.querySelectorAll("[data-mode]").forEach(btn => btn.addEventListener("click", () => { state.mode = btn.dataset.mode; state.notice = null; render(); }));
+    document.getElementById("authform").addEventListener("submit", handleSubmit);
+    if (state.notice) showNotice(state.notice.message, state.notice.kind);
+    setHeight(state.mode === "signup" ? 390 : 350);
+  }
+  function renderReset() {
+    root.innerHTML = `<div><strong style="font-size:14px">Set a new password</strong><p class="sub" style="margin-top:5px">Choose a new password for your dashboard account.</p>
+      <form id="resetform"><label for="newpass">New password</label><input id="newpass" type="password" autocomplete="new-password" minlength="8" required>
+      <label for="confirmnew">Confirm new password</label><input id="confirmnew" type="password" autocomplete="new-password" minlength="8" required>
+      <button class="primary" type="submit">Update password</button></form><div id="notice" class="notice"></div></div>`;
+    document.getElementById("resetform").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const a = document.getElementById("newpass").value;
+      const b = document.getElementById("confirmnew").value;
+      if (a.length < 8) return showNotice("Use at least 8 characters for the new password.", "err");
+      if (a !== b) return showNotice("The passwords do not match.", "err");
+      const button = event.target.querySelector("button"); button.disabled = true; button.textContent = "Updating…";
+      try {
+        await api("user", "PUT", {password:a}, state.recoveryToken);
+        if (state.session && state.session.access_token) {
+          saveSession(state.session);
+          emitAuthenticated(state.session);
+        } else {
+          state.mode = "login"; state.session = null;
+          render(); showNotice("Password updated. Please sign in with your new password.", "ok");
+        }
+      } catch (error) {
+        button.disabled = false; button.textContent = "Update password";
+        showNotice(error.message, "err");
+      }
+    });
+    setHeight(330);
+  }
+  function renderSignedIn() {
+    root.innerHTML = `<div class="signed"><div class="identity"><strong>Dashboard account signed in</strong><span id="identity-email">Email verified by Supabase Auth</span></div><button id="signout">Sign out</button></div>`;
+    const email = state.session.user?.email || state.session.email || "Signed-in account";
+    document.getElementById("identity-email").textContent = email;
+    document.getElementById("signout").addEventListener("click", signOut);
+    setHeight(78);
+  }
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (state.busy) return;
+    const email = document.getElementById("email")?.value.trim().toLowerCase();
+    const password = document.getElementById("password")?.value || "";
+    const button = event.target.querySelector("button[type=submit]");
+    state.busy = true; button.disabled = true;
+    const original = button.textContent; button.textContent = "Please wait…";
+    try {
+      if (state.mode === "login") {
+        const session = await api("token?grant_type=password", "POST", {email, password});
+        if (!session.access_token || !session.user) throw new Error("Supabase did not return a signed-in user.");
+        saveSession(session); emitAuthenticated(session);
+      } else if (state.mode === "signup") {
+        const confirm = document.getElementById("confirm")?.value || "";
+        if (password.length < 8) throw new Error("Use at least 8 characters for your password.");
+        if (password !== confirm) throw new Error("The passwords do not match.");
+        const signupRedirect = encodeURIComponent(state.redirect || window.location.href.split("#")[0]);
+        const result = await api(`signup?redirect_to=${signupRedirect}`, "POST", {email, password, data:{app:"groww-trading-terminal"}});
+        if (result.access_token && result.user) {
+          saveSession(result); emitAuthenticated(result);
+        } else {
+          state.mode = "login"; state.notice = {kind:"ok", message:"Account created. Check your email for the confirmation link, then return here and sign in."};
+          render();
+        }
+      } else if (state.mode === "forgot") {
+        const redirect = encodeURIComponent(state.redirect || window.location.href.split("#")[0]);
+        await api(`recover?redirect_to=${redirect}`, "POST", {email});
+        state.mode = "login"; state.notice = {kind:"ok", message:"If an account exists for this email, a password-reset link has been sent. Check your inbox."};
+        render();
+      }
+    } catch (error) {
+      button.disabled = false; button.textContent = original;
+      showNotice(error.message || "Could not complete authentication.", "err");
+    } finally { state.busy = false; }
+  }
+  function emitAuthenticated(session) {
+    const event = {action:"authenticated", access_token:session.access_token, issued_at:Date.now()};
+    send(event);
+    render();
+  }
+  async function signOut() {
+    try {
+      if (state.session?.access_token) await api("logout", "POST", {}, state.session.access_token);
+    } catch (_) { /* Clear local session even if remote sign-out is unavailable. */ }
+    clearSession(); state.mode = "login"; state.notice = {kind:"ok", message:"You have signed out."};
+    send({action:"signed_out", issued_at:Date.now()}); render();
+  }
+  async function restoreSession() {
+    if (parseRecovery()) {
+      if (state.mode === "reset") { render(); return; }
+      if (state.session?.access_token) {
+        try {
+          state.session.user = await api("user", "GET", null, state.session.access_token);
+          saveSession(state.session);
+          emitAuthenticated(state.session);
+        } catch (_) {
+          clearSession(); state.mode = "login"; render();
+          showNotice("The email confirmation link could not be validated. Please sign in or request a new link.", "err");
+        }
+      } else { render(); }
+      return;
+    }
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(storageKey()) || "null"); } catch (_) {}
+    if (!saved?.access_token) { render(); return; }
+    try {
+      const now = Math.floor(Date.now()/1000);
+      if (saved.expires_at && saved.expires_at < now + 90) {
+        if (!saved.refresh_token) throw new Error("Session expired. Please sign in again.");
+        saved = await api("token?grant_type=refresh_token", "POST", {refresh_token:saved.refresh_token});
+        saveSession(saved);
+      }
+      const user = await api("user", "GET", null, saved.access_token);
+      saved.user = user; saveSession(saved); emitAuthenticated(saved);
+    } catch (_) {
+      clearSession(); state.mode = "login"; render();
+      showNotice("Your dashboard session expired. Please sign in again.", "err");
+      send({action:"signed_out", issued_at:Date.now()});
+    }
+  }
+  async function refreshSessionWhenNeeded() {
+    if (!state.session?.access_token || !state.session?.refresh_token || !state.url) return;
+    const now = Math.floor(Date.now()/1000);
+    if (!state.session.expires_at || state.session.expires_at > now + 120) return;
+    try {
+      const refreshed = await api("token?grant_type=refresh_token", "POST", {refresh_token:state.session.refresh_token});
+      refreshed.user = refreshed.user || state.session.user;
+      saveSession(refreshed);
+      emitAuthenticated(refreshed);
+    } catch (_) {
+      clearSession(); state.mode = "login"; render();
+      showNotice("Your dashboard login expired. Please sign in again.", "err");
+      send({action:"signed_out", issued_at:Date.now()});
+    }
+  }
+  function applyArgs(args) {
+    const nextUrl = String(args.supabase_url || "").replace(/\/$/, "");
+    const nextKey = String(args.supabase_anon_key || "");
+    if (!nextUrl || !nextKey) {
+      root.innerHTML = `<div class="notice err" style="display:block">Email login is not configured. Add the Supabase URL and public anon key to Streamlit Secrets.</div>`;
+      setHeight(105); return;
+    }
+    const changed = state.url !== nextUrl || state.key !== nextKey;
+    state.url = nextUrl; state.key = nextKey;
+    state.redirect = String(args.redirect_url || "");
+    if (changed || !state.initialized) {
+      state.initialized = true;
+      restoreSession();
+    }
+  }
+  window.addEventListener("message", (event) => {
+    const data = event.data || {};
+    if (data.type === "streamlit:render") applyArgs(data.args || {});
+  });
+  ready();
+  setHeight(100);
+  window.setInterval(refreshSessionWhenNeeded, 60000);
+})();
+</script>
+</body>
+</html>
