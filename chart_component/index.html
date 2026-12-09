@@ -199,9 +199,14 @@
       return dayStart + ((5 - dow + 7) % 7) * 86400;
     }
     const minutes = (sec - dayStart) / 60;
-    if (minutes < 555 || minutes >= 930) return null; // 09:15 inclusive, 15:30 exclusive
-    const bucket = Math.floor((minutes - 555) / Number(cfg.bucket_min || 1));
-    return dayStart + (555 + bucket * Number(cfg.bucket_min || 1)) * 60;
+    // Use the same IST session boundaries as Python. End is exclusive (15:45),
+    // so a 15:30 candle can form the final partial bucket through 15:45.
+    const sessionStart = Number(cfg.session_start_min ?? 555);
+    const sessionEnd = Number(cfg.session_end_min ?? 945);
+    if (minutes < sessionStart || minutes >= sessionEnd) return null;
+    const bucketSize = Number(cfg.bucket_min || 1);
+    const bucket = Math.floor((minutes - sessionStart) / bucketSize);
+    return dayStart + (sessionStart + bucket * bucketSize) * 60;
   }
 
   function applyTick(price, tsMs) {
@@ -243,7 +248,19 @@
 
     // bars=null means quote-only refresh. The component keeps its in-memory history,
     // avoiding a multi-thousand-candle payload on every one-second update.
-    if (Array.isArray(args.bars) && args.bars.length) setBars(args.bars);
+    if (Array.isArray(args.bars) && args.bars.length) {
+      setBars(args.bars);
+      // Tell Streamlit that the full candle payload is now mounted in this iframe.
+      // Python can then stop repeating the larger history payload on every tick.
+      if (cfg.chart_token) {
+        window.parent.postMessage({
+          isStreamlitMessage: true,
+          type: "streamlit:setComponentValue",
+          dataType: "json",
+          value: {chart_token: cfg.chart_token}
+        }, "*");
+      }
+    }
     if (cfg.show_volume !== undefined && volumeSeries) {
       volumeSeries.applyOptions({visible:!!cfg.show_volume});
       chart.priceScale("volume").applyOptions({scaleMargins:{top:cfg.show_volume ? 0.82 : 1,bottom:0},visible:!!cfg.show_volume});
