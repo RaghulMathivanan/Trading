@@ -39,7 +39,7 @@ OHLCV = ["open", "high", "low", "close", "volume"]   # volume is optional in the
 UI_REFRESH_SECONDS = 1.0       # server-side read of the already-open Groww stream
 REST_FALLBACK_SECONDS = 3.0    # REST polling only when the stream has no tick
 CANDLE_RELOAD_SECONDS = 60     # historical candle refresh interval
-CACHE_VERSION = "v3"           # ignore old cache files containing pre-09:15 candles
+CACHE_VERSION = "v4"           # ignore old cache files created before the daily/weekly data fixes
 MARKET_TZ = "Asia/Kolkata"
 
 
@@ -210,12 +210,15 @@ BASE = {
     "4h": ("1h", "4h"),
     # Optional higher timeframes
     "1d": ("1d", None),
-    "1w": ("1d", "W-FRI"),
+    # Groww exposes a native weekly candle interval. Use it instead of rebuilding
+    # weekly bars from possibly incomplete daily candles.
+    "1w": ("1w", None),
 }
 INTERVALS = list(BASE)
-GROWW_CHUNK_DAYS = {"1m": 30, "5m": 30, "15m": 90, "1h": 180, "1d": 180}
+GROWW_CHUNK_DAYS = {"1m": 30, "5m": 30, "15m": 90, "1h": 180, "1d": 180, "1w": 180}
 GROWW_INTERVALS = {"1m": "CANDLE_INTERVAL_MIN_1", "5m": "CANDLE_INTERVAL_MIN_5", "15m": "CANDLE_INTERVAL_MIN_15",
-                   "1h": "CANDLE_INTERVAL_HOUR_1", "1d": "CANDLE_INTERVAL_DAY"}
+                   "1h": "CANDLE_INTERVAL_HOUR_1", "1d": "CANDLE_INTERVAL_DAY",
+                   "1w": "CANDLE_INTERVAL_WEEK"}
 # range -> (days shown, days loaded, default candle size)
 RANGES = {"1D": (1, 6, "1m"), "1W": (7, 14, "5m"), "1M": (30, 60, "15m"), "3M": (91, 150, "1h"),
           "6M": (182, 300, "1d"), "1Y": (365, 600, "1d"), "3Y": (1095, 1500, "1d"), "5Y": (1825, 2300, "1d"),
@@ -255,8 +258,14 @@ def align_to_session(df, base, label=""):
     if df.empty:
         return df
     df = df.copy()
-    if base == "1d":
-        df.index = pd.DatetimeIndex(df.index).normalize()
+    if base in ("1d", "1w"):
+        idx = pd.DatetimeIndex(df.index).normalize()
+        if base == "1w":
+            # Normalize weekly labels to Friday so they match the live-tick bucket
+            # convention used in the chart. Already-Friday labels stay unchanged.
+            days_to_friday = (4 - idx.weekday) % 7
+            idx = idx + pd.to_timedelta(days_to_friday, unit="D")
+        df.index = idx
         return df[~df.index.duplicated(keep="last")].sort_index()
 
     df.index = pd.DatetimeIndex(df.index).floor("min")
@@ -537,30 +546,45 @@ def is_forbidden(e):
 
 
 def rows_to_df(rows):
-    """Convert Groww candle rows to a DataFrame indexed by naive IST timestamps.
+    """Convert Groww candle rows to a timezone-naive IST index.
 
-    Groww's candle payload is [timestamp, open, high, low, close, volume]. Numeric
-    timestamps are epoch seconds (occasionally milliseconds in wrappers); string
-    timestamps without a timezone are market-local wall time as documented by Groww.
+    The current historical-candles API commonly returns ISO timestamp strings;
+    some SDK/API responses use epoch seconds. Mixed rows are parsed individually
+    so one timestamp representation cannot corrupt the entire batch.
     """
     if not rows:
         return pd.DataFrame(columns=OHLCV, index=pd.DatetimeIndex([]), dtype=float)
 
     df = pd.DataFrame([list(r[:6]) for r in rows], columns=["ts"] + OHLCV)
-    numeric_ts = pd.to_numeric(df["ts"], errors="coerce")
-    if numeric_ts.notna().all():
-        median_ts = float(numeric_ts.abs().median())
-        unit = "ms" if median_ts >= 1_000_000_000_000 else "s"
-        idx = pd.to_datetime(numeric_ts, unit=unit, utc=True, errors="coerce")
-        idx = idx.dt.tz_convert(MARKET_TZ).dt.tz_localize(None)
-    else:
-        parsed = pd.to_datetime(df["ts"], errors="coerce")
-        idx = pd.DatetimeIndex(parsed)
-        if idx.tz is not None:
-            idx = idx.tz_convert(MARKET_TZ).tz_localize(None)
+    raw_ts = df["ts"]
+    numeric_ts = pd.to_numeric(raw_ts, errors="coerce")
+
+    idx_values = [pd.NaT] * len(df)
+    numeric_mask = numeric_ts.notna()
+    for unit, mask in (("ms", numeric_mask & (numeric_ts.abs() >= 1_000_000_000_000)),
+                       ("s", numeric_mask & (numeric_ts.abs() < 1_000_000_000_000))):
+        if mask.any():
+            parsed = pd.to_datetime(numeric_ts.loc[mask], unit=unit, utc=True, errors="coerce")
+            parsed = parsed.dt.tz_convert(MARKET_TZ).dt.tz_localize(None)
+            for pos, value in zip(parsed.index, parsed):
+                idx_values[int(pos)] = value
+
+    # Parse non-numeric timestamps individually. Naive timestamps are Groww's
+    # India-market wall time; offset-aware timestamps are converted to IST.
+    for pos in range(len(df)):
+        if numeric_mask.iloc[pos]:
+            continue
+        value = raw_ts.iloc[pos]
+        try:
+            ts = pd.Timestamp(value)
+            if ts.tzinfo is not None:
+                ts = ts.tz_convert(MARKET_TZ).tz_localize(None)
+            idx_values[pos] = ts
+        except (TypeError, ValueError, OverflowError):
+            idx_values[pos] = pd.NaT
 
     df = df.drop(columns=["ts"])
-    df.index = pd.DatetimeIndex(idx)
+    df.index = pd.DatetimeIndex(idx_values)
     df = df.loc[~df.index.isna()].sort_index()
     for col in OHLCV:
         df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -668,10 +692,43 @@ def load_groww(symbol, base, days, is_index):
     return df[df.index >= start]
 
 
+def daily_ohlc_from_intraday(intraday):
+    """Build one regular-session OHLC candle per trading date from 15-minute bars."""
+    if intraday is None or intraday.empty:
+        return pd.DataFrame(columns=OHLCV, index=pd.DatetimeIndex([]), dtype=float)
+    frame = intraday.dropna(subset=["open", "high", "low", "close"]).copy()
+    if frame.empty:
+        return pd.DataFrame(columns=OHLCV, index=pd.DatetimeIndex([]), dtype=float)
+    frame["_session_date"] = frame.index.normalize()
+    out = frame.groupby("_session_date", sort=True).agg(
+        open=("open", "first"),
+        high=("high", "max"),
+        low=("low", "min"),
+        close=("close", "last"),
+        volume=("volume", "sum"),
+    )
+    out.index = pd.DatetimeIndex(out.index)
+    return out.dropna(subset=["open", "high", "low", "close"]).sort_index()
+
+
 @st.cache_data(ttl=60, show_spinner="Fetching data from Groww (the first download can take a while)…")
 def load_data(symbol, interval, days, is_index):
     base, rule = BASE[interval]
     df = load_groww(symbol, base, days, is_index)
+
+    # Groww's daily response can contain incomplete OHLC rows for some instruments.
+    # The chart correctly refuses to plot incomplete OHLC, but that can leave only
+    # today's candle. For ranges within the 15-minute API's 90-day history window,
+    # rebuild daily OHLC from actual 15-minute trades when the daily result is sparse.
+    if base == "1d" and days is not None and days <= 89:
+        valid_daily = df.dropna(subset=["open", "high", "low", "close"]) if len(df) else df
+        min_expected = max(2, int(days * 0.45))
+        if len(valid_daily) < min_expected:
+            intraday = load_groww(symbol, "15m", max(1, min(int(days), 89)), is_index)
+            derived_daily = daily_ohlc_from_intraday(intraday)
+            if len(derived_daily) > len(valid_daily):
+                df = derived_daily
+
     if rule and len(df):
         df = resample_ohlc(df, rule)
     return df
@@ -744,6 +801,10 @@ exch_pick = st.sidebar.radio("Exchange", ["Both", "NSE", "BSE"], horizontal=True
 kind = st.sidebar.radio("Show", ["All F&O", "Indices", "Stocks"], horizontal=True)
 pool = uni if exch_pick == "Both" else uni[uni["exchange"] == exch_pick]
 pool = pool if kind == "All F&O" else pool[pool["type"] == ("Index" if kind == "Indices" else "Stock")]
+# Sort by the underlying ticker, not by the order returned by the NSE/BSE files.
+pool = pool.copy()
+pool["_sort_symbol"] = pool["symbol"].map(lambda value: split_key(value)[1].casefold())
+pool = pool.sort_values(["_sort_symbol", "exchange"], kind="stable").drop(columns=["_sort_symbol"])
 
 
 def _label(r):
@@ -848,22 +909,23 @@ def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_n
         "show_volume": bool(show_volume),
     }
     component_key = f"groww-chart-{symbol}-{interval}-{rng}"
-    # Transfer full candle history only on first render or when the loaded candles change.
-    # One-second fragment updates then carry only the small live quote payload.
     payload_signature = (
         len(view), str(view.index[0]), str(view.index[-1]),
         tuple(float(view.iloc[-1][c]) if pd.notna(view.iloc[-1][c]) else None
               for c in ("open", "high", "low", "close", "volume")),
     )
-    if (st.session_state.get("_groww_component_key") != component_key or
-            st.session_state.get("_groww_payload_signature") != payload_signature):
+    # A new component or changed candle set gets a stable acknowledgement token.
+    # Keep resending the history on fragment refreshes until the iframe confirms
+    # setData() completed. This avoids a first-selection race that could otherwise
+    # consume the one full-history payload before the chart iframe is ready.
+    chart_token = repr((component_key, payload_signature))
+    chart_config["chart_token"] = chart_token
+    if st.session_state.get("_groww_chart_ack") != chart_token:
         candle_payload = bars_payload(view)
-        st.session_state["_groww_component_key"] = component_key
-        st.session_state["_groww_payload_signature"] = payload_signature
     else:
         candle_payload = None
 
-    CHART_COMPONENT(
+    component_ack = CHART_COMPONENT(
         bars=candle_payload,
         config=chart_config,
         quote=quote,
@@ -871,6 +933,8 @@ def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_n
         key=component_key,
         default=None,
     )
+    if isinstance(component_ack, dict) and component_ack.get("chart_token") == chart_token:
+        st.session_state["_groww_chart_ack"] = chart_token
     st.caption(
         f"{len(view):,} candles · {view.index[0]:%d %b %Y %H:%M} → "
         f"{view.index[-1]:%d %b %Y %H:%M} IST · Drag to pan · scroll to zoom · hover for OHLC."
