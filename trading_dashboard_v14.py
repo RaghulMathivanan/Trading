@@ -1,27 +1,22 @@
 """
-NSE + BSE F&O chart (Groww style)
-Run:  python -m streamlit run trading_dashboard_v13_ugly.py
+Groww-inspired NSE + BSE F&O market dashboard.
 
-- Symbols : NSE F&O stocks + indices (official NSE list, downloaded automatically)
-            BSE F&O stocks + indices (from Groww's instrument master). A stock that is in NSE F&O is
-            never listed from BSE: overlaps always come from NSE. BSE symbols are keyed "BSE:<symbol>".
-- Chart   : TradingView-style canvas chart (Lightweight Charts). The last candle moves with every live
-            tick and new candles open on time, like Groww. Drag to pan, scroll to zoom, hover for OHLC.
-- Data    : Groww historical candles API (access token in .env)
-- Live    : prices come from Groww's WebSocket stream (GrowwFeed), the same kind of push feed
-            Groww's own site uses. A tiny local server hands the newest tick to the browser, which
-            updates the price header and the dotted price line WITHOUT rerunning the Streamlit page.
-            If the stream is unavailable it falls back to the (slower) REST quote API.
+Run locally:
+    streamlit run groww_market_dashboard.py
+
+Deploy the complete folder (including chart_component/) to Streamlit Community Cloud.
+Set GROWW_API_TOKEN in Streamlit Secrets or the local environment. Never commit the token.
+
+Historical candles are fetched from Groww's historical-candles API. Live prices are read on the
+server from GrowwFeed and passed to a persistent Streamlit custom component. This design works
+for remote viewers; it does not rely on a browser-side localhost URL.
 """
-import html as htmllib
 import io
-import json
 import os
 import re
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -38,27 +33,24 @@ except ImportError:
 st.set_page_config(page_title="NSE + BSE F&O Chart", page_icon="📈", layout="wide")
 
 GREEN, RED, GREY = "#00b386", "#eb5b3c", "#9aa0a6"
-OHLCV = ["open", "high", "low", "close", "volume"]   # volume is still downloaded, but never drawn
+OHLCV = ["open", "high", "low", "close", "volume"]   # volume is optional in the chart
 
 # ───────────────────────── Settings ─────────────────────────
-REFRESH_SECONDS = 0.05         # how often the browser asks the LOCAL feed for the newest tick (no Groww call)
-REST_FALLBACK_SECONDS = 1.0    # REST quote polling interval, used only when the stream has no data
-CANDLE_RELOAD_SECONDS = 60     # how often historical candles are reloaded (0 = never reload automatically)
-LIVE_PORT = int(os.getenv("LIVE_FEED_PORT", "8765"))   # local port for the live price feed (127.0.0.1 only)
-CACHE_VERSION = "v3"           # bump to ignore old cached candle files
+UI_REFRESH_SECONDS = 1.0       # server-side read of the already-open Groww stream
+REST_FALLBACK_SECONDS = 3.0    # REST polling only when the stream has no tick
+CANDLE_RELOAD_SECONDS = 60     # historical candle refresh interval
+CACHE_VERSION = "v3"           # ignore old cache files containing pre-09:15 candles
+MARKET_TZ = "Asia/Kolkata"
 
 
 # ───────────────────────── NSE F&O list ─────────────────────────
 NSE_FO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
-INDEX_SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYJR"]  # Groww NSE index symbols
-BSE_INDEX_SYMBOLS = ["SENSEX", "BANKEX", "SNSX50"]                            # Groww BSE index symbols
+INDEX_SYMBOLS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"]   # NSE indices
+BSE_INDEX_SYMBOLS = ["SENSEX", "BANKEX", "SENSEX50"]                              # BSE indices
 ALL_INDEX_KEYS = set(INDEX_SYMBOLS) | {"BSE:" + s for s in BSE_INDEX_SYMBOLS}
 INDEX_NAMES = {"NIFTY": "Nifty 50", "BANKNIFTY": "Nifty Bank", "FINNIFTY": "Nifty Financial Services",
-               "MIDCPNIFTY": "Nifty Midcap Select", "NIFTYJR": "Nifty Next 50",
-               "BSE:SENSEX": "BSE Sensex", "BSE:BANKEX": "BSE Bankex", "BSE:SNSX50": "BSE Sensex 50"}
-# Filled from Groww's instrument master after the universe is loaded. Exact symbols
-# from the master are preferred over constructing exchange-symbol strings.
-GROWW_SYMBOL_LOOKUP = {}
+               "MIDCPNIFTY": "Nifty Midcap Select", "NIFTYNXT50": "Nifty Next 50",
+               "BSE:SENSEX": "BSE Sensex", "BSE:BANKEX": "BSE Bankex", "BSE:SENSEX50": "BSE Sensex 50"}
 # If an index shows no data, put Groww's exact name here, e.g. {"BSE:SENSEX50": "BSE-SENSEX50"}
 GROWW_INDEX_OVERRIDE = {}
 FALLBACK_STOCKS = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "LT", "ITC",
@@ -80,7 +72,7 @@ def is_index_key(key):
 
 def groww_symbol(key):
     exch, sym = split_key(key)
-    return GROWW_INDEX_OVERRIDE.get(key) or GROWW_SYMBOL_LOOKUP.get(key) or f"{exch}-{sym}"
+    return GROWW_INDEX_OVERRIDE.get(key, f"{exch}-{sym}")
 
 
 def exch_const(g, key):
@@ -139,58 +131,42 @@ def fno_universe(uploaded_text=""):
 
 # ───────────────────────── BSE F&O list ─────────────────────────
 INSTRUMENTS_URL = "https://growwapi-assets.groww.in/instruments/instrument.csv"
-INSTR_COLS = {"exchange", "exchange_token", "segment", "trading_symbol", "groww_symbol", "name",
-              "instrument_type", "isin", "underlying_symbol", "lot_size", "series"}
+INSTR_COLS = {"exchange", "segment", "trading_symbol", "name", "instrument_type", "isin",
+              "underlying_symbol", "lot_size"}
 
 
 def build_bse_list(ins, nse_symbols):
-    """Build BSE F&O underlyings using Groww's exact instrument identifiers."""
-    ins = ins.copy()
+    """BSE F&O underlyings from Groww's instrument master, minus anything that is also NSE F&O."""
     for c in INSTR_COLS:
         if c not in ins:
             ins[c] = np.nan
     for c in ("exchange", "segment", "trading_symbol", "underlying_symbol", "instrument_type"):
-        ins[c] = ins[c].fillna("").astype(str).str.strip().str.upper()
-    ins["isin"] = ins["isin"].fillna("").astype(str).str.strip()
-    ins["groww_symbol"] = ins["groww_symbol"].fillna("").astype(str).str.strip()
-
+        ins[c] = ins[c].astype(str).str.strip()
     nse_cash = ins[(ins.exchange == "NSE") & (ins.segment == "CASH")]
-    nse_isins = set(nse_cash.loc[nse_cash.trading_symbol.isin(nse_symbols), "isin"].replace("", np.nan).dropna())
+    nse_isins = set(nse_cash.loc[nse_cash.trading_symbol.isin(nse_symbols), "isin"].dropna())
     bse_cash = (ins[(ins.exchange == "BSE") & (ins.segment == "CASH")]
                 .drop_duplicates("trading_symbol").set_index("trading_symbol"))
-    bse_fo = ins[(ins.exchange == "BSE") & (ins.segment == "FNO") & (ins.underlying_symbol != "")]
-    futs = bse_fo[bse_fo.instrument_type == "FUT"].groupby("underlying_symbol")["lot_size"].first()
+    fo = ins[(ins.exchange == "BSE") & (ins.segment == "FNO") & (ins.underlying_symbol != "nan")]
+    futs = fo[fo.instrument_type == "FUT"].groupby("underlying_symbol")["lot_size"].first()
 
     rows, dropped = [], 0
-    for u in sorted(bse_fo.underlying_symbol.unique()):
+    for u in sorted(fo.underlying_symbol.unique()):
         if u in BSE_INDEX_SYMBOLS:
             continue
-        cash = bse_cash.loc[u] if u in bse_cash.index else None
-        isin = str(cash.get("isin", "")) if cash is not None else ""
-        if u in nse_symbols or (isin and isin in nse_isins):
+        isin = bse_cash["isin"].get(u) if u in bse_cash.index else None
+        if u in nse_symbols or (isin and isin in nse_isins):      # overlap -> NSE wins
             dropped += 1
             continue
-        name = cash.get("name", u) if cash is not None else u
-        gsym = cash.get("groww_symbol", "") if cash is not None else ""
-        if not gsym or gsym == "nan":
-            gsym = f"BSE-{u}"
-        rows.append({"name": name if pd.notna(name) else u, "symbol": "BSE:" + u,
-                     "groww_symbol": gsym, "lot": futs.get(u, np.nan), "type": "Stock"})
-
-    # Add supported BSE indices only when they are present in Groww's CASH master.
-    for sym in BSE_INDEX_SYMBOLS:
-        cash = bse_cash.loc[sym] if sym in bse_cash.index else None
-        gsym = cash.get("groww_symbol", "") if cash is not None else ""
-        if not gsym or gsym == "nan":
-            gsym = f"BSE-{sym}"
-        rows.append({"name": INDEX_NAMES["BSE:" + sym], "symbol": "BSE:" + sym,
-                     "groww_symbol": gsym, "lot": np.nan, "type": "Index"})
+        name = bse_cash["name"].get(u, u) if u in bse_cash.index else u
+        rows.append({"name": name, "symbol": "BSE:" + u, "lot": futs.get(u, np.nan), "type": "Stock"})
+    for s in BSE_INDEX_SYMBOLS:                                    # indices are always listed
+        rows.append({"name": INDEX_NAMES["BSE:" + s], "symbol": "BSE:" + s,
+                     "lot": futs.get(s, np.nan), "type": "Index"})
     df = pd.DataFrame(rows)
-    if df.empty:
-        df = pd.DataFrame(columns=["name", "symbol", "groww_symbol", "lot", "type"])
     df["lot"] = pd.to_numeric(df["lot"], errors="coerce")
     df["exchange"] = "BSE"
     return df, dropped
+
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Loading BSE F&O list…")
 def bse_universe(nse_symbols, uploaded_text=""):
@@ -215,7 +191,6 @@ def bse_universe(nse_symbols, uploaded_text=""):
     idx = pd.DataFrame({"symbol": ["BSE:" + s for s in BSE_INDEX_SYMBOLS]})
     idx["name"] = idx["symbol"].map(INDEX_NAMES)
     idx["lot"], idx["type"], idx["exchange"] = np.nan, "Index", "BSE"
-    idx["groww_symbol"] = idx["symbol"].map(lambda x: x.replace(":", "-"))
     return idx, "BSE indices only (instrument download failed)"
 
 
@@ -232,64 +207,64 @@ BASE = {
     "1h": ("1h", None),
     "2h": ("1h", "2h"),
     "3h": ("1h", "3h"),
-    "4h": ("4h", None),
+    "4h": ("1h", "4h"),
     # Optional higher timeframes
     "1d": ("1d", None),
     "1w": ("1d", "W-FRI"),
 }
 INTERVALS = list(BASE)
-GROWW_CHUNK_DAYS = {"1m": 30, "5m": 30, "15m": 90, "1h": 150, "4h": 365, "1d": 180}
+GROWW_CHUNK_DAYS = {"1m": 30, "5m": 30, "15m": 90, "1h": 180, "1d": 180}
 GROWW_INTERVALS = {"1m": "CANDLE_INTERVAL_MIN_1", "5m": "CANDLE_INTERVAL_MIN_5", "15m": "CANDLE_INTERVAL_MIN_15",
-                   "1h": "CANDLE_INTERVAL_HOUR_1", "4h": "CANDLE_INTERVAL_HOUR_4", "1d": "CANDLE_INTERVAL_DAY"}
+                   "1h": "CANDLE_INTERVAL_HOUR_1", "1d": "CANDLE_INTERVAL_DAY"}
 # range -> (days shown, days loaded, default candle size)
 RANGES = {"1D": (1, 6, "1m"), "1W": (7, 14, "5m"), "1M": (30, 60, "15m"), "3M": (91, 150, "1h"),
           "6M": (182, 300, "1d"), "1Y": (365, 600, "1d"), "3Y": (1095, 1500, "1d"), "5Y": (1825, 2300, "1d"),
           "ALL": (None, None, "1w")}
 
-# NSE/BSE cash session in minutes after midnight (a little early on purpose, in case a feed
-# stamps hourly candles at 09:00).
-SESSION_START, SESSION_END = 9 * 60, 15 * 60 + 30
+# Regular NSE/BSE cash session in IST. A candle labelled 09:00 belongs to the pre-open
+# period and is excluded from regular-session charts.
+SESSION_START, SESSION_END = 9 * 60 + 15, 15 * 60 + 30
 
 
 def resample_ohlc(df, rule):
-    """Resample intraday candles from the NSE/BSE session open (09:15 Asia/Kolkata)."""
-    if df.empty:
-        return df
-    aggregation = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    """Build custom candles aligned to the session open (09:15 IST)."""
+    aggregation = {
+        "open": "first", "high": "max", "low": "min",
+        "close": "last", "volume": "sum",
+    }
     if rule == "W-FRI":
         out = df.resample(rule, closed="right", label="right").agg(aggregation)
     else:
-        # Explicit session origin avoids midnight-anchored 2h/3h/4h buckets.
-        out = df.resample(rule, origin="start_day", offset="9h15min",
-                          closed="left", label="left").agg(aggregation)
-    return out.dropna(subset=["close"]).sort_index()
+        # Align intraday buckets to 09:15 rather than midnight.
+        out = df.resample(
+            rule, origin="start_day", offset="9h15min",
+            closed="left", label="left"
+        ).agg(aggregation)
+    return out.dropna(subset=["close"])
 
 
 def align_to_session(df, base, label=""):
-    """Normalize exchange-local candle timestamps without silently shifting valid bars."""
+    """Normalize and filter Groww candles to the regular NSE/BSE session (09:15-15:30 IST).
+
+    Groww historical candle timestamps can arrive as epoch seconds (UTC instant) or as
+    timezone-naive ISO strings representing Indian market wall time. rows_to_df() normalizes
+    both forms to timezone-naive IST before this function is called. We deliberately do not
+    guess-shift timestamps by +/-330 minutes: that can turn incorrect timestamps into false
+    in-session candles.
+    """
     if df.empty:
         return df
-    df = df.copy().sort_index()
+    df = df.copy()
     if base == "1d":
-        df.index = df.index.normalize()
-        return df[~df.index.duplicated(keep="last")]
+        df.index = pd.DatetimeIndex(df.index).normalize()
+        return df[~df.index.duplicated(keep="last")].sort_index()
 
-    df.index = df.index.floor("min")
-    minutes = df.index.hour * 60 + df.index.minute
-    # Groww may label the first hourly candle 09:00; normalize that single opening label
-    # to the actual NSE/BSE session start. Later hourly bars retain their source times.
-    if base == "1h":
-        # Groww feeds can label hourly bars either at :00 or at the session-open :15.
-        # If the batch is consistently :00, shift the whole series by 15 minutes;
-        # do not shift individual candles or create mixed x-axis spacing.
-        minute_mode = pd.Series(df.index.minute).mode()
-        if len(minute_mode) and int(minute_mode.iloc[0]) == 0:
-            df.index = df.index + pd.Timedelta(minutes=15)
+    df.index = pd.DatetimeIndex(df.index).floor("min")
     minutes = df.index.hour * 60 + df.index.minute
     keep = (minutes >= SESSION_START) & (minutes < SESSION_END)
     dropped = int((~keep).sum())
     if dropped:
-        print(f"[data] {label} {base}: dropped {dropped} candles outside 09:15–15:30 IST")
+        print(f"[data] {label} {base}: dropped {dropped} candles outside 09:15-15:30 IST")
     df = df.loc[keep]
     return df[~df.index.duplicated(keep="last")].sort_index()
 
@@ -305,15 +280,23 @@ def groww_client():
     def clean(value):
         return (value or "").strip().strip('"\'').replace(" ", "")
 
-    # IMPORTANT: prefer the fresh access token, even if old TOTP values
-    # are still present in the .env file.
-    access_token = clean(os.getenv("GROWW_API_TOKEN"))
+    def get_setting(name):
+        value = os.getenv(name, "")
+        if value:
+            return value
+        try:
+            return str(st.secrets.get(name, ""))
+        except Exception:
+            return ""
 
-    # Optional fallback: generate a token through TOTP only when no manual
-    # access token has been configured.
+    # Streamlit Cloud secrets take priority after environment variables. Never put
+    # the token in this source file or in a public GitHub repository.
+    access_token = clean(get_setting("GROWW_API_TOKEN"))
+
+    # Optional TOTP fallback when a manually generated access token is not configured.
     if not access_token:
-        api_key = clean(os.getenv("GROWW_TOTP_TOKEN"))
-        totp_secret = clean(os.getenv("GROWW_TOTP_SECRET")).upper()
+        api_key = clean(get_setting("GROWW_TOTP_TOKEN"))
+        totp_secret = clean(get_setting("GROWW_TOTP_SECRET")).upper()
         if api_key and totp_secret:
             try:
                 import pyotp
@@ -324,7 +307,8 @@ def groww_client():
 
     if not access_token:
         raise RuntimeError(
-            "Groww access token not found. Add GROWW_API_TOKEN=your_token to the .env file."
+            "Groww access token not found. Add GROWW_API_TOKEN to .env or Streamlit Secrets; "
+            "or configure GROWW_TOTP_TOKEN and GROWW_TOTP_SECRET."
         )
 
     return GrowwAPI(access_token)
@@ -377,45 +361,45 @@ def quote_with_client(g, key):
         ) from ltp_error
 
 
-# ───────────────────────── Live price feed (Groww stream + local server) ─────────────────────────
+# ───────────────────────── Live price feed (server-side) ─────────────────────────
 def _find_token(obj, token):
-    """Find the {"ltp": ..} / {"value": ..} record for an exchange token anywhere in a feed reply."""
+    """Find the matching token record anywhere in a Groww feed payload."""
     if isinstance(obj, dict):
-        for k, v in obj.items():
-            if str(k) == token and isinstance(v, dict) and ("ltp" in v or "value" in v):
-                return v
-        for v in obj.values():
-            found = _find_token(v, token)
+        for key, value in obj.items():
+            if str(key) == token and isinstance(value, dict) and ("ltp" in value or "value" in value):
+                return value
+        for value in obj.values():
+            found = _find_token(value, token)
             if found is not None:
                 return found
     return None
 
 
 class LiveFeed:
-    """Subscribes to Groww's push stream (GrowwFeed) for the symbol being viewed and serves the newest
-    tick on http://127.0.0.1:<port>/quote?symbol=XYZ so the browser can read it without a Streamlit rerun.
-    If the stream gives nothing for a symbol, the REST quote API is polled slowly as a fallback."""
+    """One server-side GrowwFeed connection shared by Streamlit sessions.
 
-    def __init__(self, client, refresh_seconds, port_base):
+    The browser never connects to localhost. Streamlit periodically reads this shared
+    object and sends the latest quote to the persistent chart component.
+    """
+
+    def __init__(self, client):
         self.client = client
-        self.refresh = float(refresh_seconds)
         self.feed = None
-        self.subs = {}            # symbol -> (kind, token, instrument list)
-        self.failed = {}          # symbol -> why the stream subscription failed
-        self.rest = {}            # symbol -> latest REST fallback quote
+        self.subs = {}             # symbol -> (kind, exchange_token, instrument list)
+        self.failed = {}           # symbol -> last subscription error
+        self.last_attempt = {}
+        self.rest = {}
         self.rest_error = {}
-        self.prev_close = {}      # symbol -> previous day's close (for the day change)
-        self.requested = {}       # symbol -> last time the browser asked for it
+        self.prev_close = {}
+        self.requested = {}
         self.lock = threading.Lock()
         self.sdk_lock = threading.Lock()
-        self.port = None
-        self._start_server(port_base)
-        threading.Thread(target=self._run, daemon=True).start()
+        self.last_rest_poll = {}
+        threading.Thread(target=self._run, daemon=True, name="groww-feed-poller").start()
 
-    # ---- what the browser reads ----
     def get(self, symbol):
         with self.lock:
-            self.requested[symbol] = time.time()
+            self.requested[symbol] = time.monotonic()
         rec = self._read_stream(symbol) or self.rest.get(symbol)
         if rec is None:
             return {"pending": True, "info": self.failed.get(symbol) or self.rest_error.get(symbol)}
@@ -428,7 +412,8 @@ class LiveFeed:
             return None
         kind, token, _ = sub
         try:
-            data = self.feed.get_index_value() if kind == "index" else self.feed.get_ltp()
+            with self.sdk_lock:
+                data = self.feed.get_index_value() if kind == "index" else self.feed.get_ltp()
         except Exception:
             return None
         node = _find_token(data, token)
@@ -437,9 +422,13 @@ class LiveFeed:
         price = node.get("value") if kind == "index" else node.get("ltp")
         if price is None:
             return None
-        return {"ok": True, "price": float(price), "last_trade_time": node.get("tsInMillis"), "source": "stream"}
+        return {
+            "ok": True,
+            "price": float(price),
+            "last_trade_time": node.get("tsInMillis"),  # Groww documents epoch milliseconds
+            "source": "stream",
+        }
 
-    # ---- background work ----
     def _subscribe(self, symbol):
         try:
             if self.feed is None:
@@ -448,15 +437,15 @@ class LiveFeed:
             exch, sym = split_key(symbol)
             kind = "index" if is_index_key(symbol) else "ltp"
             if kind == "index" and exch == "NSE":
-                token = sym                          # NSE index feeds are keyed by name, e.g. NIFTY
+                token = sym
             else:
                 try:
-                    inst = self.client.get_instrument_by_groww_symbol(groww_symbol(symbol))
-                    token = str(inst["exchange_token"])
+                    instrument = self.client.get_instrument_by_groww_symbol(groww_symbol(symbol))
+                    token = str(instrument["exchange_token"])
                 except Exception:
                     if kind != "index":
                         raise
-                    token = sym                      # BSE index: fall back to the name
+                    token = sym
             instruments = [{"exchange": exch, "segment": "CASH", "exchange_token": token}]
             with self.sdk_lock:
                 if kind == "index":
@@ -464,25 +453,35 @@ class LiveFeed:
                 else:
                     self.feed.subscribe_ltp(instruments)
             self.subs[symbol] = (kind, token, instruments)
+            self.failed.pop(symbol, None)
         except Exception as exc:
-            self.failed[symbol] = f"stream not available: {str(exc)[:200]}"
+            self.failed[symbol] = f"Groww stream subscription failed: {str(exc)[:200]}"
 
     def _rest_poll(self, symbol):
         try:
-            q = quote_with_client(self.client, symbol)
-            price = float(q["last_price"])
-            day_change = q.get("day_change")
-            if day_change is not None:
+            quote = quote_with_client(self.client, symbol)
+            price = float(quote["last_price"])
+            day_change = quote.get("day_change")
+            close = quote.get("close")
+            if close is not None:
+                self.prev_close[symbol] = float(close)
+            elif day_change is not None:
                 self.prev_close[symbol] = price - float(day_change)
-            self.rest[symbol] = {"ok": True, "price": price, "last_trade_time": q.get("last_trade_time"),
-                                 "source": "rest"}
+            self.rest[symbol] = {
+                "ok": True,
+                "price": price,
+                "last_trade_time": quote.get("last_trade_time"),
+                "source": "rest",
+            }
             self.rest_error.pop(symbol, None)
         except Exception as exc:
-            self.rest_error[symbol] = str(exc)[:300]
+            self.rest_error[symbol] = str(exc)[:250]
 
     def _drop_idle(self, now):
         for symbol, (kind, _token, instruments) in list(self.subs.items()):
-            if now - self.requested.get(symbol, 0) > 60:
+            with self.lock:
+                last_requested = self.requested.get(symbol, 0)
+            if now - last_requested > 90:
                 try:
                     with self.sdk_lock:
                         if kind == "index":
@@ -495,78 +494,31 @@ class LiveFeed:
                 self.rest.pop(symbol, None)
 
     def _run(self):
-        last = {}
         while True:
-            now = time.time()
+            now = time.monotonic()
             with self.lock:
-                active = [s for s, t in self.requested.items() if now - t < 10]
-            for sym in active:
-                if sym not in self.subs and sym not in self.failed:
-                    self._subscribe(sym)
-                # Previous close (for the day change) comes from one REST quote per symbol.
-                if sym not in self.prev_close and now - last.get(("pc", sym), 0) > 5:
-                    last[("pc", sym)] = now
-                    self._rest_poll(sym)
-                # REST fallback only while the stream has no data for this symbol.
-                if self._read_stream(sym) is None and now - last.get(sym, 0) >= REST_FALLBACK_SECONDS:
-                    last[sym] = now
-                    self._rest_poll(sym)
+                active = [sym for sym, ts in self.requested.items() if now - ts < 15]
+            for symbol in active:
+                if symbol not in self.subs and now - self.last_attempt.get(symbol, 0) >= 15:
+                    self.last_attempt[symbol] = now
+                    self._subscribe(symbol)
+                # Fetch a quote periodically for the previous close and as a fallback
+                # when the WebSocket stream has not started delivering ticks.
+                stream_value = self._read_stream(symbol)
+                if (stream_value is None and
+                        now - self.last_rest_poll.get(symbol, 0) >= REST_FALLBACK_SECONDS):
+                    self.last_rest_poll[symbol] = now
+                    self._rest_poll(symbol)
+                elif symbol not in self.prev_close and now - self.last_rest_poll.get(symbol, 0) >= 5:
+                    self.last_rest_poll[symbol] = now
+                    self._rest_poll(symbol)
             self._drop_idle(now)
-            time.sleep(0.05)
-
-    def _start_server(self, port_base):
-        feed = self
-
-        class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def _headers(self, code, length):
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Private-Network", "true")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(length))
-                self.end_headers()
-
-            def do_OPTIONS(self):
-                self.send_response(204)
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "*")
-                self.send_header("Access-Control-Allow-Private-Network", "true")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
-            def do_GET(self):
-                try:
-                    url = urlparse(self.path)
-                    if url.path != "/quote":
-                        body, code = b'{"error": "not found"}', 404
-                    else:
-                        symbol = parse_qs(url.query).get("symbol", [""])[0]
-                        body, code = json.dumps(feed.get(symbol), default=str).encode(), 200
-                    self._headers(code, len(body))
-                    self.wfile.write(body)
-                except (BrokenPipeError, ConnectionError):
-                    pass
-
-            def log_message(self, *args):
-                pass
-
-        for port in range(port_base, port_base + 20):
-            try:
-                server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-            except OSError:
-                continue
-            self.port = port
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            return
+            time.sleep(0.2)
 
 
 @st.cache_resource(show_spinner=False)
-def live_feed(refresh_seconds, port_base):
-    return LiveFeed(groww_client(), refresh_seconds, port_base)
+def live_feed():
+    return LiveFeed(groww_client())
 
 
 # ───────────────────────── Historical candles ─────────────────────────
@@ -585,26 +537,35 @@ def is_forbidden(e):
 
 
 def rows_to_df(rows):
-    """Parse Groww candles; numeric epochs are UTC, naive ISO timestamps are exchange-local IST."""
+    """Convert Groww candle rows to a DataFrame indexed by naive IST timestamps.
+
+    Groww's candle payload is [timestamp, open, high, low, close, volume]. Numeric
+    timestamps are epoch seconds (occasionally milliseconds in wrappers); string
+    timestamps without a timezone are market-local wall time as documented by Groww.
+    """
     if not rows:
         return pd.DataFrame(columns=OHLCV, index=pd.DatetimeIndex([]), dtype=float)
-    df = pd.DataFrame([r[:6] for r in rows], columns=["ts"] + OHLCV)
-    parsed = []
-    for value in df["ts"]:
-        if isinstance(value, (int, float, np.integer, np.floating)) or (isinstance(value, str) and value.strip().isdigit()):
-            raw_ts = int(float(value))
-            unit = "ms" if raw_ts > 10**12 else "s"
-            stamp = pd.to_datetime(raw_ts, unit=unit, utc=True).tz_convert("Asia/Kolkata").tz_localize(None)
-        else:
-            stamp = pd.Timestamp(value)
-            if stamp.tzinfo is not None:
-                stamp = stamp.tz_convert("Asia/Kolkata").tz_localize(None)
-            # Groww's ISO candle timestamps are exchange-local when no offset is supplied.
-        parsed.append(stamp)
-    df.index = pd.DatetimeIndex(parsed, name="ts")
-    df = df.drop(columns=["ts"]).sort_index().apply(pd.to_numeric, errors="coerce")
+
+    df = pd.DataFrame([list(r[:6]) for r in rows], columns=["ts"] + OHLCV)
+    numeric_ts = pd.to_numeric(df["ts"], errors="coerce")
+    if numeric_ts.notna().all():
+        median_ts = float(numeric_ts.abs().median())
+        unit = "ms" if median_ts >= 1_000_000_000_000 else "s"
+        idx = pd.to_datetime(numeric_ts, unit=unit, utc=True, errors="coerce")
+        idx = idx.dt.tz_convert(MARKET_TZ).dt.tz_localize(None)
+    else:
+        parsed = pd.to_datetime(df["ts"], errors="coerce")
+        idx = pd.DatetimeIndex(parsed)
+        if idx.tz is not None:
+            idx = idx.tz_convert(MARKET_TZ).tz_localize(None)
+
+    df = df.drop(columns=["ts"])
+    df.index = pd.DatetimeIndex(idx)
+    df = df.loc[~df.index.isna()].sort_index()
+    for col in OHLCV:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
     df["volume"] = df["volume"].fillna(0)
-    return df[~df.index.duplicated(keep="last")].dropna(subset=["close"])[OHLCV]
+    return df[~df.index.duplicated(keep="last")].dropna(subset=["close"])
 
 
 def fetch_new(symbol, base, start, end, is_index):
@@ -691,6 +652,11 @@ def load_groww(symbol, base, days, is_index):
     # NSE files keep their old names (NSE_<symbol>_...), BSE files are BSE_<symbol>_...
     path = os.path.join("data_cache", f"{exch}_{safe}_{base}_{CACHE_VERSION}.csv")
     cached = pd.read_csv(path, index_col=0, parse_dates=True) if os.path.exists(path) else pd.DataFrame()
+    if len(cached):
+        cached.index = pd.DatetimeIndex(pd.to_datetime(cached.index, errors="coerce"))
+        cached = cached.loc[~cached.index.isna()]
+        # Re-apply the session filter even to cached values.
+        cached = align_to_session(cached, base, f"cache:{symbol}")
     fetch_from = start
     if len(cached) and cached.index.min() <= start + pd.Timedelta(days=5):
         fetch_from = cached.index.max()
@@ -723,252 +689,45 @@ def bar_kind(interval):
 
 
 def bars_payload(view):
-    """Candles as [{time, open, high, low, close}] for the chart.
-
-    `time` is the IST wall-clock time written as UTC seconds, so the chart axis shows IST.
-    The chart spaces bars evenly, so nights, weekends and holidays leave no gaps."""
-    v = view[["open", "high", "low", "close"]].dropna()
+    """Serialize candles for Lightweight Charts; timestamps encode IST wall time as UTC."""
+    v = view[["open", "high", "low", "close", "volume"]].dropna(subset=["open", "high", "low", "close"])
     v = v[~v.index.duplicated(keep="last")].sort_index()
     secs = ((v.index - pd.Timestamp("1970-01-01")) // pd.Timedelta(seconds=1)).astype("int64")
     return [
         {"time": int(t), "open": round(float(o), 2), "high": round(float(h), 2),
-         "low": round(float(lo), 2), "close": round(float(c), 2)}
-        for t, o, h, lo, c in zip(secs, v["open"], v["high"], v["low"], v["close"])
+         "low": round(float(lo), 2), "close": round(float(c), 2), "volume": int(max(0, vol or 0))}
+        for t, o, h, lo, c, vol in zip(secs, v["open"], v["high"], v["low"], v["close"], v["volume"])
     ]
 
 
-# Header + chart + live-update script, rendered as one self-updating block.
-LIVE_HTML = """
-<style>
-  html, body { margin: 0; padding: 0; background: transparent; color: __TEXT__;
-               font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-  .sub { color: #9aa0a6; }
-  #name { font-size: 15px; }
-  #price { font-size: 40px; font-weight: 700; }
-  #dchg { font-size: 19px; font-weight: 600; margin-left: 8px; }
-  #src { margin-left: 8px; }
-  #rchg { font-size: 15px; }
-  #status { color: #9aa0a6; font-size: 13px; margin: 4px 0 6px 0; }
-  #wrap { position: relative; }
-  #legend { position: absolute; left: 10px; top: 8px; z-index: 5; font-size: 13px; pointer-events: none; }
-  #chart { width: 100%; height: 560px; }
-  #fail { color: #eb5b3c; padding: 12px; display: none; }
-</style>
-<div id="name" class="sub">__NAME__</div>
-<div><span id="price"></span><span id="dchg"></span><span id="src" class="sub"></span></div>
-<div><span id="rchg"></span> <span class="sub">__RANGE_LABEL__</span></div>
-<div id="status"></div>
-<div id="wrap"><div id="legend"></div><div id="chart"></div></div>
-<div id="fail"></div>
-<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
-<script>
-(function () {
-  const CFG = __CFG__;
-  const BARS = __BARS__;
-  const GREEN = "#00b386", RED = "#eb5b3c";
-  const $ = (id) => document.getElementById(id);
-  const nf = (v) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const sg = (v) => (v >= 0 ? "+" : "-") + nf(Math.abs(v));
-  const col = (v) => (v >= 0 ? GREEN : RED);
-  const ist = (d) => d.toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" });
-  const barTime = (t) => {
-    const s = new Date(t * 1000).toISOString();
-    return CFG.kind === "intraday" ? s.slice(0, 10) + " " + s.slice(11, 16) : s.slice(0, 10);
-  };
-
-  let chart = null, series = null, hovering = false;
-  let last = BARS.length ? Object.assign({}, BARS[BARS.length - 1]) : null;
-  let lastPrice = null, lastPrev = null;
-  window.__liveBar = () => last;
-
-  function setLegend(bar) {
-    if (!bar) { $("legend").textContent = ""; return; }
-    const c = col(bar.close - bar.open);
-    const chg = bar.close - bar.open;
-    const pct = bar.open ? (chg / bar.open) * 100 : 0;
-    const b = (v) => '<b style="color:' + c + '">' + nf(v) + "</b>";
-    $("legend").innerHTML = '<span style="color:#9aa0a6">' + barTime(bar.time) + "</span>&nbsp; " +
-      "O " + b(bar.open) + " H " + b(bar.high) + " L " + b(bar.low) + " C " + b(bar.close) +
-      ' <span style="color:' + c + '">' + sg(chg) + " (" + sg(pct) + "%)</span>";
-  }
-
-  function buildChart() {
-    if (typeof LightweightCharts === "undefined") {
-      $("fail").style.display = "block";
-      $("fail").textContent = "The chart library could not be loaded (check your internet connection).";
-      return false;
-    }
-    const el = $("chart");
-    chart = LightweightCharts.createChart(el, {
-      width: el.clientWidth, height: 560,
-      layout: { background: { type: "solid", color: "transparent" }, textColor: CFG.text, fontSize: 12 },
-      grid: { vertLines: { visible: false }, horzLines: { color: "rgba(128,128,128,0.15)" } },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: {
-        borderVisible: false, timeVisible: CFG.kind === "intraday", secondsVisible: false, rightOffset: 6,
-        // bars_payload encodes IST wall-clock as UTC seconds; format explicitly in UTC
-        // so the browser/Windows timezone cannot shift the x-axis by 5h30m.
-        tickMarkFormatter: (time) => {
-          const d = new Date(Number(time) * 1000);
-          const pad = (n) => String(n).padStart(2, "0");
-          return CFG.kind === "intraday" ? pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes())
-            : pad(d.getUTCDate()) + " " + d.toLocaleString("en", { month: "short", timeZone: "UTC" });
-        }
-      },
-      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      localization: {
-        priceFormatter: (p) => nf(p),
-        timeFormatter: (time) => {
-          const d = new Date(Number(time) * 1000);
-          return d.toISOString().slice(0, 16).replace("T", " ") + " IST";
-        }
-      },
-    });
-    series = chart.addCandlestickSeries({
-      upColor: GREEN, downColor: RED, borderVisible: false, wickUpColor: GREEN, wickDownColor: RED,
-      priceLineStyle: LightweightCharts.LineStyle.Dotted, priceLineWidth: 1,
-      lastValueVisible: true, priceLineVisible: true,
-      priceFormat: { type: "price", precision: 2, minMove: 0.01 },
-    });
-    series.setData(BARS);
-
-    // Keep the zoom / pan position when the candles are reloaded in the background.
-    const key = "lwc:" + CFG.symbol + ":" + CFG.interval + ":" + CFG.rng;
-    let restored = false;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(key) || "null");
-      if (saved && BARS.length > 5) {
-        const to = BARS.length - 1 - saved.fromRight;
-        chart.timeScale().setVisibleLogicalRange({ from: to - saved.span, to: to });
-        restored = true;
-      }
-    } catch (e) {}
-    if (!restored) chart.timeScale().fitContent();
-    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      if (!range) return;
-      try {
-        sessionStorage.setItem(key, JSON.stringify({ fromRight: (BARS.length - 1) - range.to, span: range.to - range.from }));
-      } catch (e) {}
-    });
-
-    chart.subscribeCrosshairMove((param) => {
-      const bar = param && param.time ? param.seriesData.get(series) : null;
-      hovering = !!bar;
-      setLegend(bar ? { time: param.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close } : last);
-    });
-    new ResizeObserver(() => chart.applyOptions({ width: el.clientWidth })).observe(el);
-    setLegend(last);
-    return true;
-  }
-
-  // Start time (IST wall clock as UTC seconds) of the candle a tick belongs to.
-  function bucketTime(tsMs) {
-    const sec = Math.floor(tsMs / 1000) + 19800;
-    const dayStart = sec - (sec % 86400);
-    if (CFG.kind === "day") return dayStart;
-    if (CFG.kind === "week") {
-      const dow = (Math.floor(dayStart / 86400) + 4) % 7;        // 0 = Sunday
-      return dayStart + ((5 - dow + 7) % 7) * 86400;              // weekly candle is labelled with its Friday
-    }
-    const minutes = (sec - dayStart) / 60;
-    if (minutes < 555 || minutes >= 930) return null;             // outside 09:15 - 15:30
-    const index = Math.floor((minutes - 555) / CFG.bucket_min);
-    return dayStart + (555 + index * CFG.bucket_min) * 60;
-  }
-
-  function applyTick(price, tsMs) {
-    if (!series || !last) return;
-    const b = bucketTime(tsMs || Date.now());
-    if (b === null || b < last.time) return;
-    if (b === last.time) {
-      last.high = Math.max(last.high, price);
-      last.low = Math.min(last.low, price);
-      last.close = price;
-    } else {
-      last = { time: b, open: price, high: price, low: price, close: price };
-    }
-    series.update(Object.assign({}, last));     // copy: the chart library adds private fields to what it is given
-    if (!hovering) setLegend(last);
-  }
-
-  function paint(price, prevClose, note) {
-    const prev = prevClose || CFG.prev_close;
-    const dChg = price - prev;
-    const dPct = prev ? (price / prev - 1) * 100 : 0;
-    const rChg = price - CFG.range_open;
-    const rPct = CFG.range_open ? (price / CFG.range_open - 1) * 100 : 0;
-    $("price").textContent = "\\u20B9" + nf(price);
-    const d = $("dchg");
-    d.textContent = sg(dChg) + " (" + sg(dPct) + "%)";
-    d.style.color = col(dChg);
-    const r = $("rchg");
-    r.textContent = sg(rChg) + " (" + sg(rPct) + "%)";
-    r.style.color = col(rChg);
-    $("src").textContent = note;
-  }
-
-  async function tick() {
-    const t0 = performance.now();
-    try {
-      if (!CFG.port) throw new Error("live feed server could not start");
-      const res = await fetch("http://127.0.0.1:" + CFG.port + "/quote?symbol=" + encodeURIComponent(CFG.symbol),
-                              { cache: "no-store" });
-      const q = await res.json();
-      if (q.ok) {
-        const price = Number(q.price);
-        const prev = q.prev_close ? Number(q.prev_close) : null;
-        const note = q.source === "stream" ? "Groww live stream" : "Groww quote (REST, slower than the stream)";
-        if (price !== lastPrice || prev !== lastPrev) {
-          paint(price, prev, note);
-          if (price !== lastPrice) applyTick(price, q.last_trade_time ? Number(q.last_trade_time) : null);
-          lastPrev = prev;
-          lastPrice = price;
-        }
-        let trade = "";
-        if (q.last_trade_time) {
-          try { trade = " \\u00B7 last tick " + ist(new Date(Number(q.last_trade_time))) + " IST"; } catch (e) {}
-        }
-        $("status").textContent = "Live \\u00B7 source: " + (q.source === "stream" ? "stream" : "REST fallback") +
-                                  " \\u00B7 checked " + ist(new Date()) + " IST" + trade;
-      } else if (q.pending) {
-        $("status").textContent = "Connecting to live stream\\u2026" + (q.info ? " (" + q.info + ")" : "");
-      } else {
-        lastPrice = null;
-        paint(CFG.hist_last, null, "Historical candle close \\u00B7 live quote unavailable");
-        $("status").textContent = "Live price unavailable: " + (q.error || "unknown error");
-      }
-    } catch (e) {
-      lastPrice = null;
-      paint(CFG.hist_last, null, "Historical candle close \\u00B7 live quote unavailable");
-      $("status").textContent = "Live feed unreachable: " + e.message;
-    }
-    setTimeout(tick, Math.max(0, CFG.refresh_ms - (performance.now() - t0)));
-  }
-
-  buildChart();
-  paint(CFG.hist_last, null, "Historical candle close");
-  tick();
-})();
-</script>
-"""
-
-
-def build_live_html(bars, cfg, text_color, name_label, range_label):
-    def js(obj):
-        return json.dumps(obj).replace("</", "<\\/")
-
-    return (LIVE_HTML
-            .replace("__TEXT__", text_color)
-            .replace("__NAME__", htmllib.escape(name_label))
-            .replace("__RANGE_LABEL__", htmllib.escape(range_label))
-            .replace("__CFG__", js(cfg))
-            .replace("__BARS__", js(bars)))
+# Keep this component's key stable across fragment refreshes. That lets its JavaScript
+# chart remain mounted, preserving zoom/pan while Python sends updated quotes.
+CHART_COMPONENT = components.declare_component(
+    "groww_style_market_chart",
+    path=str(Path(__file__).parent / "chart_component"),
+)
 
 
 # ───────────────────────── Sidebar: symbol list ─────────────────────────
-st.sidebar.title("📈 NSE + BSE Market Dashboard")
-st.sidebar.caption("Market data: Groww historical candles + live feed")
-st.sidebar.info("MCX commodities are not enabled in the current Groww Trading API market-data documentation. They are intentionally not shown as live instruments rather than displaying stale or fabricated prices.")
+st.markdown("""
+<style>
+  .block-container {max-width: 1440px; padding-top: 1.15rem; padding-bottom: 2rem;}
+  [data-testid="stSidebar"] {border-right: 1px solid rgba(128,128,128,.16);}
+  [data-testid="stRadio"] > label {display:none;}
+  div[role="radiogroup"] {gap:.35rem; flex-wrap:wrap;}
+  div[role="radiogroup"] label {border:1px solid rgba(128,128,128,.22); border-radius:9px; padding:5px 12px;}
+  div[role="radiogroup"] label:has(input:checked) {border-color:#00b386; background:rgba(0,179,134,.10);}
+  .groww-page-title {font-size:1.55rem;font-weight:750;letter-spacing:-.035em;margin:0;}
+  .groww-page-subtitle {font-size:.88rem;color:#8b9299;margin-top:3px;}
+  .groww-soft-rule {height:1px;background:rgba(128,128,128,.18);margin:12px 0 18px 0;}
+</style>
+<div class="groww-page-title">📈 Market charts</div>
+<div class="groww-page-subtitle">NSE and BSE · Live prices and historical candles powered by Groww API</div>
+<div class="groww-soft-rule"></div>
+""", unsafe_allow_html=True)
+
+st.sidebar.title("📈 Market watch")
+st.sidebar.caption("NSE + BSE F&O universe")
 with st.sidebar.expander("F&O lists (optional uploads)"):
     up_file = st.file_uploader("NSE: upload fo_mktlots.csv", type="csv")
     up_ins = st.file_uploader("BSE: upload Groww instrument.csv", type="csv")
@@ -977,17 +736,7 @@ nse_df, nse_src = fno_universe(up_file.getvalue().decode("utf-8", "ignore") if u
 bse_df, bse_src = bse_universe(tuple(nse_df["symbol"]), up_ins.getvalue().decode("utf-8", "ignore") if up_ins else "")
 # Safety net (also covers the saved copy): a stock that is on NSE F&O is never shown from BSE.
 bse_df = bse_df[(bse_df["type"] == "Index") | ~bse_df["symbol"].str[4:].isin(set(nse_df["symbol"]))]
-# Preserve exact Groww instrument identifiers wherever available.
-if "groww_symbol" not in nse_df:
-    nse_df["groww_symbol"] = nse_df["symbol"].map(lambda x: "NSE-" + x)
-if "groww_symbol" not in bse_df:
-    bse_df["groww_symbol"] = bse_df["symbol"].map(lambda x: x.replace(":", "-"))
 uni = pd.concat([nse_df, bse_df], ignore_index=True)
-uni["name"] = uni["name"].fillna(uni["symbol"]).astype(str)
-uni["symbol"] = uni["symbol"].astype(str)
-uni = uni.sort_values(["name", "symbol"], key=lambda col: col.astype(str).str.casefold()).drop_duplicates("symbol").reset_index(drop=True)
-GROWW_SYMBOL_LOOKUP.clear()
-GROWW_SYMBOL_LOOKUP.update(dict(zip(uni["symbol"], uni["groww_symbol"].fillna(""))))
 st.sidebar.caption(f"NSE: {len(nse_df)} · {nse_src}")
 st.sidebar.caption(f"BSE: {len(bse_df)} · {bse_src}")
 
@@ -1004,7 +753,7 @@ def _label(r):
 
 
 labels = {r.symbol: _label(r) for r in pool.itertuples()}
-opts = sorted(labels, key=lambda key: (str(labels[key]).casefold(), key.casefold()))
+opts = list(labels)
 symbol = st.sidebar.selectbox(
     "Symbol (type to search)", opts,
     index=opts.index("NIFTY") if "NIFTY" in opts else 0,
@@ -1016,31 +765,32 @@ meta = uni[uni["symbol"] == symbol]
 disp_name = meta["name"].iloc[0] if len(meta) else symbol
 
 # ───────────────────────── Main ─────────────────────────
-# Main selectors stay outside the refresh fragment so user interaction is stable.
-interval = st.radio(
-    "Timeframe",
-    INTERVALS,
-    index=INTERVALS.index("5m"),
-    horizontal=True,
-    label_visibility="collapsed",
-    key="candle_timeframe",
-    help="Choose a candle timeframe. 1d and 1w are optional higher timeframes.",
+st.markdown("**Chart range**")
+rng = st.radio(
+    "Chart range", list(RANGES), index=list(RANGES).index("1D"), horizontal=True,
+    label_visibility="collapsed", key="rng",
 )
 
-rng = st.radio(
-    "Range",
-    list(RANGES),
-    index=list(RANGES).index("6M"),
-    horizontal=True,
-    label_visibility="collapsed",
-    key="rng",
+# Match Groww's common default candle size for each selected range. The user can
+# still override it with the interval tabs; changing the range selects its default again.
+previous_range = st.session_state.get("_groww_previous_range")
+if previous_range != rng:
+    st.session_state["candle_timeframe"] = RANGES[rng][2]
+    st.session_state["_groww_previous_range"] = rng
+
+st.markdown("**Candle interval**")
+interval = st.radio(
+    "Candle interval", INTERVALS, index=INTERVALS.index("5m"), horizontal=True,
+    label_visibility="collapsed", key="candle_timeframe",
+    help="Choose the candle size. The selected range controls how much history is displayed.",
 )
+show_volume = st.checkbox("Show volume", value=False, help="Volume is hidden by default; turn this on to display volume bars.")
 rdays, ldays, _default_iv = RANGES[rng]
 load_days = None if rdays is None else max(ldays, rdays)
 
 
-def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name):
-    """Historical candles are rendered by Streamlit; the live price is updated in the browser."""
+def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume):
+    """Render historical chart and server-side live quote into one persistent component."""
     exch, sym = split_key(symbol)
     try:
         df = load_data(symbol, interval, load_days, is_index)
@@ -1062,54 +812,78 @@ def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_n
         st.stop()
     if len(view) > 6000:
         view = view.tail(6000)
-        st.caption("Showing the latest 6,000 candles — choose a larger candle size to see the full range.")
+        st.caption("Showing the latest 6,000 candles. Choose a larger candle interval for longer ranges.")
 
-    # Reference prices used by the browser script to compute the day / range change.
-    hist_last = float(df["close"].iloc[-1])
     dates = df.index.normalize()
-    today_rows = df[dates == dates[-1]]
-    previous_rows = df[dates < dates[-1]]
-    prev_close = float(previous_rows["close"].iloc[-1]) if len(previous_rows) else float(today_rows["open"].iloc[0])
-    range_open = float(view["open"].iloc[0])
+    latest_date = dates[-1]
+    latest_day_rows = df[dates == latest_date]
+    previous_day_rows = df[dates < latest_date]
+    prev_close = (float(previous_day_rows["close"].iloc[-1]) if len(previous_day_rows)
+                  else float(latest_day_rows["open"].iloc[0]))
+    hist_last = float(df["close"].iloc[-1])
+    range_open = float(view["open"].dropna().iloc[0])
 
-    # Start (or reuse) the background live feed.
-    feed, feed_error = None, None
     try:
-        feed = live_feed(REFRESH_SECONDS, LIVE_PORT)
-        if feed.port is None:
-            feed_error = f"Could not open a local port ({LIVE_PORT}-{LIVE_PORT + 19}) for the live feed."
+        feed = live_feed()
+        quote = feed.get(symbol)
     except Exception as exc:
-        feed_error = str(exc)
-    if feed_error:
-        st.warning(f"Live price feed is not running; showing the latest candle close. Details: {feed_error}")
+        quote = {"pending": True, "info": str(exc)[:200]}
 
-    kind, bucket_min = bar_kind(interval)
-    text_color = "#31333f" if st.get_option("theme.base") == "light" else "#fafafa"
-    cfg = {
-        "symbol": symbol, "interval": interval, "rng": rng, "kind": kind, "bucket_min": bucket_min,
-        "port": feed.port if feed else None,
-        "refresh_ms": int(REFRESH_SECONDS * 1000),
-        "hist_last": hist_last, "prev_close": prev_close, "range_open": range_open,
-        "text": text_color,
+    # Prefer the quote's previous close when Groww supplies it; otherwise use history.
+    quote_prev = quote.get("prev_close") if isinstance(quote, dict) else None
+    if quote_prev:
+        prev_close = float(quote_prev)
+
+    chart_config = {
+        "symbol": symbol,
+        "interval": interval,
+        "range": rng,
+        "kind": bar_kind(interval)[0],
+        "bucket_min": bar_kind(interval)[1],
+        "hist_last": hist_last,
+        "prev_close": prev_close,
+        "range_open": range_open,
+        "name": f"{disp_name} · {exch}:{sym}",
+        "range_label": rng,
+        "show_volume": bool(show_volume),
     }
-    # Candles come from Groww's historical API; the browser then moves the last candle (and opens new ones)
-    # with every live tick, so the chart behaves like Groww's.
-    components.html(
-        build_live_html(bars_payload(view), cfg, text_color, f"{disp_name} · {exch}:{sym}",
-                        f"{rng} · historical candles: Groww"),
-        height=720, scrolling=False,
+    component_key = f"groww-chart-{symbol}-{interval}-{rng}"
+    # Transfer full candle history only on first render or when the loaded candles change.
+    # One-second fragment updates then carry only the small live quote payload.
+    payload_signature = (
+        len(view), str(view.index[0]), str(view.index[-1]),
+        tuple(float(view.iloc[-1][c]) if pd.notna(view.iloc[-1][c]) else None
+              for c in ("open", "high", "low", "close", "volume")),
+    )
+    if (st.session_state.get("_groww_component_key") != component_key or
+            st.session_state.get("_groww_payload_signature") != payload_signature):
+        candle_payload = bars_payload(view)
+        st.session_state["_groww_component_key"] = component_key
+        st.session_state["_groww_payload_signature"] = payload_signature
+    else:
+        candle_payload = None
+
+    CHART_COMPONENT(
+        bars=candle_payload,
+        config=chart_config,
+        quote=quote,
+        height=660,
+        key=component_key,
+        default=None,
     )
     st.caption(
-        f"{len(view):,} candles · {view.index[0]:%d %b %Y %H:%M} → {view.index[-1]:%d %b %Y %H:%M} IST · "
-        "Drag to pan · scroll to zoom · hover for Open / High / Low / Close."
+        f"{len(view):,} candles · {view.index[0]:%d %b %Y %H:%M} → "
+        f"{view.index[-1]:%d %b %Y %H:%M} IST · Drag to pan · scroll to zoom · hover for OHLC."
     )
 
-if CANDLE_RELOAD_SECONDS and hasattr(st, "fragment"):
-    # Only the candle data is reloaded here (slowly). The live price never goes through Streamlit.
-    @st.fragment(run_every=CANDLE_RELOAD_SECONDS)
-    def candle_fragment(symbol, interval, rng, rdays, load_days, is_index, disp_name):
-        render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name)
 
-    candle_fragment(symbol, interval, rng, rdays, load_days, is_index, disp_name)
+# The fragment runs on the Streamlit server. It passes fresh quotes to the already-mounted
+# chart component; there is no browser-to-localhost request and no API token in the browser.
+if hasattr(st, "fragment"):
+    @st.fragment(run_every=UI_REFRESH_SECONDS)
+    def market_fragment(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume):
+        render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume)
+
+    market_fragment(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume)
 else:
-    render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name)
+    render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume)
