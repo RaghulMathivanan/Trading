@@ -7,26 +7,26 @@
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; width: 100%; background: transparent; color: #20252b;
+    html, body { margin: 0; padding: 0; width: 100%; background: transparent; color: #f4f0ff;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
-    #root { width: 100%; background: #fff; border: 1px solid #e9edf0; border-radius: 14px;
+    #root { width: 100%; background: #090f25; border: 1px solid #5441a0; border-radius: 14px;
       overflow: hidden; }
-    #head { padding: 15px 18px 8px; }
-    #instrument { color: #737b83; font-size: 13px; font-weight: 550; margin-bottom: 4px; }
+    #head { padding: 20px 22px 12px; background: linear-gradient(115deg,#21183d,#131d38); }
+    #instrument { color: #a5aecb; font-size: 13px; font-weight: 550; margin-bottom: 4px; }
     #price-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
-    #price { color: #20252b; font-size: 32px; line-height: 1.2; font-weight: 750; letter-spacing: -.8px; }
+    #price { color: #f4f0ff; font-size: 38px; line-height: 1.2; font-weight: 750; letter-spacing: -.8px; }
     #day-change { font-size: 15px; font-weight: 650; }
-    #source { color: #90979e; font-size: 11px; }
+    #source { color: #9ba5c7; font-size: 11px; }
     #range-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
     #range-change { font-size: 13px; font-weight: 650; }
-    #range-label { font-size: 12px; color: #8a9299; }
-    #status { padding: 2px 18px 7px; color: #9299a0; font-size: 11px; min-height: 20px; }
+    #range-label { font-size: 12px; color: #a5aecb; }
+    #status { padding: 2px 18px 7px; color: #9ba5c7; font-size: 11px; min-height: 20px; }
     #chart-wrap { position: relative; padding: 0 2px 2px; }
     #legend { position: absolute; left: 14px; top: 7px; z-index: 4; font-size: 11px;
-      color: #737b83; background: rgba(255,255,255,.88); padding: 3px 6px; border-radius: 4px;
+      color: #a5aecb; background: rgba(16,19,38,.94); padding: 3px 6px; border-radius: 4px;
       pointer-events: none; white-space: nowrap; }
-    #chart { width: 100%; height: 520px; }
-    #error { display: none; padding: 14px; color: #d84c42; font-size: 13px; }
+    #chart { width: 100%; height: 600px; }
+    #error { display: none; padding: 14px; color: #ff4387; font-size: 13px; }
     @media (max-width: 640px) {
       #head { padding: 12px 12px 6px; }
       #price { font-size: 27px; }
@@ -64,7 +64,7 @@
   const nf = (value) => Number(value).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const signed = (value) => `${value >= 0 ? "+" : "−"}₹${nf(Math.abs(value))}`;
   const pct = (value) => `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(2)}%`;
-  const colorFor = (value) => value >= 0 ? "#00b386" : "#eb5b3c";
+  const colorFor = (value) => value >= 0 ? "#00e5bd" : "#ff4387";
   const asDate = (seconds) => new Date(Number(seconds) * 1000);
   const iso = (seconds) => asDate(seconds).toISOString();
   const barTime = (seconds, kind) => {
@@ -104,9 +104,9 @@
     chart = LightweightCharts.createChart(el, {
       width: el.clientWidth,
       height: el.clientHeight,
-      layout: { background: {type:"solid", color:"#ffffff"}, textColor:"#737b83", fontSize:11,
+      layout: { background: {type:"solid", color:"#090f25"}, textColor:"#a5aecb", fontSize:11,
         attributionLogo:false },
-      grid: { vertLines:{visible:false}, horzLines:{color:"#f0f2f4"} },
+      grid: { vertLines:{visible:true,color:"#19213d"}, horzLines:{color:"#252b45"} },
       rightPriceScale: { borderVisible:false, scaleMargins:{top:0.08, bottom:0.08} },
       timeScale: {
         borderVisible:false, timeVisible: cfg.kind === "intraday", secondsVisible:false,
@@ -118,8 +118,8 @@
         }
       },
       crosshair: { mode:LightweightCharts.CrosshairMode.Normal,
-        vertLine:{color:"#9aa3aa",width:1,style:2,labelBackgroundColor:"#69737b"},
-        horzLine:{color:"#9aa3aa",width:1,style:2,labelBackgroundColor:"#69737b"} },
+        vertLine:{color:"#9b8bd4",width:1,style:2,labelBackgroundColor:"#5942a0"},
+        horzLine:{color:"#9b8bd4",width:1,style:2,labelBackgroundColor:"#5942a0"} },
       localization: {
         priceFormatter:(price) => `₹${nf(price)}`,
         timeFormatter:(time) => {
@@ -129,9 +129,9 @@
       }
     });
     candleSeries = chart.addCandlestickSeries({
-      upColor:"#00b386", downColor:"#eb5b3c", borderVisible:false,
-      wickUpColor:"#00b386", wickDownColor:"#eb5b3c",
-      priceLineColor:"#8c969e", priceLineStyle:LightweightCharts.LineStyle.Dotted,
+      upColor:"#00e5bd", downColor:"#ff4387", borderVisible:false,
+      wickUpColor:"#00e5bd", wickDownColor:"#ff4387",
+      priceLineColor:"#a78bfa", priceLineStyle:LightweightCharts.LineStyle.Dotted,
       priceLineWidth:1, lastValueVisible:true, priceLineVisible:true,
       priceFormat:{type:"price", precision:2, minMove:0.01}
     });
@@ -293,7 +293,7 @@
     if (data.type === "streamlit:render") update(data.args || {});
   });
   window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:componentReady",apiVersion:1}, "*");
-  window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:660}, "*");
+  window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:740}, "*");
 })();
 </script>
 </body>

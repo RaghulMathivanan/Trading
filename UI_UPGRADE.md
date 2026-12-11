@@ -1,0 +1,2 @@
+# SARA TRADE — Design 6
+Top navigation, on-demand index snapshot, watchlist shortcuts, central chart, safe order-ticket navigation. Existing authentication and broker code retained. Sidebar contains account controls and filters. Snapshot is not a streaming ticker; unavailable quotes are shown as unavailable. Watchlist shortcuts do not show live prices. The concept drawing toolbar, inline order form and bottom analytics cards are not implemented. Existing quote/depth expander remains. No live API or browser testing performed.
