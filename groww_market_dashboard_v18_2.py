@@ -28,7 +28,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Groww Trading Terminal v18.2.1", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Sara Trade | Groww Terminal", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 
 GREEN, RED, GREY = "#00b386", "#eb5b3c", "#9aa0a6"
 OHLCV = ["open", "high", "low", "close", "volume"]   # volume is optional in the chart
@@ -949,68 +949,60 @@ def _test_supabase_connection(supabase_url, anon_key):
 
 
 def _render_dashboard_login(supabase_url, anon_key, redirect_url):
-    """Render server-submitted Streamlit forms for Supabase email/password authentication.
+    """Render email/password auth plus an in-app email OTP confirmation flow.
 
-    No browser component or postMessage bridge is involved. Every submit action produces
-    a Streamlit rerun and a visible success/error result in this Python script.
+    The OTP flow avoids relying on Supabase's browser redirect landing on Streamlit.
+    Supabase verifies the email code server-to-server and returns a session directly.
     """
-    st.title("📈 Groww Trading Terminal")
+    st.title("◈ Sara Trade")
     st.caption("Dashboard email/password login · Personal Groww account connection")
     st.info("Sign in to your dashboard account first. You will connect your personal Groww account separately.")
 
+    pending_email = str(st.session_state.get("_pending_email_confirmation_email", ""))
+    modes = ["Sign in", "Create account", "Verify email", "Forgot password"]
+    if st.session_state.get("_native_auth_mode") not in modes:
+        st.session_state["_native_auth_mode"] = "Sign in"
     mode = st.radio(
-        "Dashboard account",
-        ["Sign in", "Create account", "Forgot password"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="_native_auth_mode",
+        "Dashboard account", modes, horizontal=True,
+        label_visibility="collapsed", key="_native_auth_mode",
     )
 
     with st.container(border=True):
         if mode == "Sign in":
-            with st.form("native_dashboard_signin_v2", clear_on_submit=True):
-                email = st.text_input("Email address", key="_signin_email_v2", placeholder="you@example.com")
-                password = st.text_input("Password", type="password", key="_signin_password_v2")
-                submitted = st.form_submit_button(
-                    "Sign in", type="primary", use_container_width=True
-                )
-
+            with st.form("native_dashboard_signin_v3", clear_on_submit=True):
+                email = st.text_input("Email address", key="_signin_email_v3", placeholder="you@example.com")
+                password = st.text_input("Password", type="password", key="_signin_password_v3")
+                submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
             if submitted:
-                st.session_state["_auth_last_action"] = "Sign-in form submitted. Contacting Supabase…"
                 if not email.strip() or not password:
                     st.error("Enter both your email address and password.")
                 else:
                     try:
                         with st.spinner("Verifying your dashboard account with Supabase…"):
                             result = _supabase_auth_request(
-                                "token?grant_type=password",
-                                supabase_url,
-                                anon_key,
+                                "token?grant_type=password", supabase_url, anon_key,
                                 {"email": email.strip().lower(), "password": password},
                             )
                             _store_app_session(result, supabase_url, anon_key)
-                        st.session_state["_auth_last_action"] = "Sign-in successful. Opening your dashboard…"
+                        st.success("Sign-in successful. Opening your dashboard…")
                         st.rerun()
                     except Exception as exc:
                         message = str(exc)[:250]
-                        st.session_state["_auth_last_action"] = "Sign-in request failed."
                         if "email not confirmed" in message.lower():
-                            st.error("Your email address is not confirmed. Open the confirmation email from Supabase, verify your address, then sign in again.")
+                            st.error("Your email is not confirmed yet. Choose Verify email and enter the code from your Supabase confirmation email.")
+                            st.session_state["_pending_email_confirmation_email"] = email.strip().lower()
                         elif "invalid login credentials" in message.lower():
-                            st.error("Email or password is incorrect. Also confirm that this user exists in the Supabase project configured for this app.")
+                            st.error("Email or password is incorrect. Confirm that this account belongs to the Supabase project configured for this app.")
                         else:
                             st.error(f"Sign-in failed: {message}")
 
         elif mode == "Create account":
-            with st.form("native_dashboard_signup_v2", clear_on_submit=True):
-                email = st.text_input("Email address", key="_signup_email_v2", placeholder="you@example.com")
-                password = st.text_input("Create password", type="password", key="_signup_password_v2")
-                confirm = st.text_input("Confirm password", type="password", key="_signup_confirm_v2")
-                submitted = st.form_submit_button(
-                    "Create account", type="primary", use_container_width=True
-                )
+            with st.form("native_dashboard_signup_v3", clear_on_submit=True):
+                email = st.text_input("Email address", key="_signup_email_v3", placeholder="you@example.com")
+                password = st.text_input("Create password", type="password", key="_signup_password_v3")
+                confirm = st.text_input("Confirm password", type="password", key="_signup_confirm_v3")
+                submitted = st.form_submit_button("Create account", type="primary", use_container_width=True)
             if submitted:
-                st.session_state["_auth_last_action"] = "Account creation form submitted. Contacting Supabase…"
                 if not email.strip() or not password:
                     st.error("Enter an email address and password.")
                 elif len(password) < 8:
@@ -1018,39 +1010,76 @@ def _render_dashboard_login(supabase_url, anon_key, redirect_url):
                 elif password != confirm:
                     st.error("The passwords do not match.")
                 else:
+                    normalized_email = email.strip().lower()
                     try:
                         endpoint = "signup"
                         if redirect_url:
                             endpoint += "?redirect_to=" + quote(redirect_url, safe="")
                         with st.spinner("Creating your dashboard account…"):
                             result = _supabase_auth_request(
-                                endpoint,
-                                supabase_url,
-                                anon_key,
-                                {
-                                    "email": email.strip().lower(),
-                                    "password": password,
-                                    "data": {"app": "groww-trading-terminal"},
-                                },
+                                endpoint, supabase_url, anon_key,
+                                {"email": normalized_email, "password": password,
+                                 "data": {"app": "groww-trading-terminal"}},
+                            )
+                        if result.get("access_token"):
+                            _store_app_session(result, supabase_url, anon_key)
+                            st.success("Account created and signed in.")
+                            st.rerun()
+                        st.session_state["_pending_email_confirmation_email"] = normalized_email
+                        st.success("Account created. Supabase has sent a confirmation email. Enter the one-time code from that email in the Verify email tab.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Account creation failed: {str(exc)[:250]}")
+
+        elif mode == "Verify email":
+            st.write("Enter the one-time code from your Supabase confirmation email. This avoids relying on the email link redirect, which can fail to reopen a Streamlit app correctly.")
+            with st.form("native_dashboard_verify_email_v3", clear_on_submit=False):
+                verify_email = st.text_input(
+                    "Email address", value=pending_email,
+                    key="_verify_email_v3", placeholder="you@example.com",
+                )
+                otp = st.text_input("Email confirmation code", key="_verify_otp_v3", max_chars=12, placeholder="Enter the code from your email")
+                verify_submitted = st.form_submit_button("Confirm email", type="primary", use_container_width=True)
+            if verify_submitted:
+                if not verify_email.strip() or not otp.strip():
+                    st.error("Enter your email address and the confirmation code.")
+                else:
+                    try:
+                        with st.spinner("Confirming your email with Supabase…"):
+                            result = _supabase_auth_request(
+                                "verify", supabase_url, anon_key,
+                                {"type": "signup", "email": verify_email.strip().lower(), "token": otp.strip()},
                             )
                             if result.get("access_token"):
                                 _store_app_session(result, supabase_url, anon_key)
-                                st.session_state["_auth_last_action"] = "Account created and signed in."
+                                st.session_state.pop("_pending_email_confirmation_email", None)
+                                st.success("Email confirmed. Your dashboard account is now signed in.")
                                 st.rerun()
-                        st.session_state["_auth_last_action"] = "Account creation request completed."
-                        st.success("Account created. Check your email, confirm the address, then return to Sign in.")
+                            st.success("Email confirmation was accepted. Return to Sign in and log in with your email and password.")
                     except Exception as exc:
-                        st.session_state["_auth_last_action"] = "Account creation request failed."
-                        st.error(f"Account creation failed: {str(exc)[:250]}")
+                        st.error(f"Email confirmation failed: {str(exc)[:250]}")
+
+            resend_email = str(st.session_state.get("_verify_email_v3", pending_email)).strip().lower()
+            if st.button("Resend confirmation email", key="resend_signup_confirmation_v3", use_container_width=True):
+                if not resend_email:
+                    st.error("Enter your email address first.")
+                else:
+                    try:
+                        endpoint = "resend"
+                        if redirect_url:
+                            endpoint += "?redirect_to=" + quote(redirect_url, safe="")
+                        with st.spinner("Requesting a new confirmation email…"):
+                            _supabase_auth_request(endpoint, supabase_url, anon_key,
+                                                   {"type": "signup", "email": resend_email})
+                        st.success("If this account is awaiting confirmation, Supabase has sent a new confirmation email. Use the code in that email.")
+                    except Exception as exc:
+                        st.error(f"Could not resend confirmation email: {str(exc)[:250]}")
 
         else:
-            with st.form("native_dashboard_recovery_v2", clear_on_submit=True):
-                email = st.text_input("Email address", key="_recovery_email_v2", placeholder="you@example.com")
-                submitted = st.form_submit_button(
-                    "Send password reset email", type="primary", use_container_width=True
-                )
+            with st.form("native_dashboard_recovery_v3", clear_on_submit=True):
+                email = st.text_input("Email address", key="_recovery_email_v3", placeholder="you@example.com")
+                submitted = st.form_submit_button("Send password reset email", type="primary", use_container_width=True)
             if submitted:
-                st.session_state["_auth_last_action"] = "Password reset request submitted. Contacting Supabase…"
                 if not email.strip():
                     st.error("Enter the email address for your dashboard account.")
                 else:
@@ -1059,23 +1088,15 @@ def _render_dashboard_login(supabase_url, anon_key, redirect_url):
                         if redirect_url:
                             endpoint += "?redirect_to=" + quote(redirect_url, safe="")
                         with st.spinner("Requesting a password reset email…"):
-                            _supabase_auth_request(
-                                endpoint, supabase_url, anon_key,
-                                {"email": email.strip().lower()},
-                            )
-                        st.session_state["_auth_last_action"] = "Password reset request completed."
-                        st.success("If an account exists for this address, Supabase has sent a recovery email. Follow its instructions.")
+                            _supabase_auth_request(endpoint, supabase_url, anon_key,
+                                                   {"email": email.strip().lower()})
+                        st.success("If an account exists for this address, Supabase has sent a password recovery email.")
                     except Exception as exc:
-                        st.session_state["_auth_last_action"] = "Password reset request failed."
                         st.error(f"Could not request password reset: {str(exc)[:250]}")
 
-    last_action = st.session_state.get("_auth_last_action")
-    if last_action:
-        st.caption(f"Authentication status: {last_action}")
-
     with st.expander("Troubleshoot Supabase connection"):
-        st.write("Use this test to confirm that the dashboard can reach your configured Supabase Auth service. It does not sign in or expose your API key.")
-        if st.button("Test Supabase connection", key="test_supabase_connection"):
+        st.write("This test checks that the dashboard can reach the configured Supabase Auth service. It does not sign in or expose your API key.")
+        if st.button("Test Supabase connection", key="test_supabase_connection_v3"):
             with st.spinner("Checking Supabase Auth endpoint…"):
                 try:
                     _test_supabase_connection(supabase_url, anon_key)
@@ -1141,7 +1162,7 @@ def _disconnect_groww_callback():
             pass
     for key in list(st.session_state.keys()):
         if key.startswith("_groww_") or key in {
-            "pending_live_order", "last_live_order_result", "prefill_order", "_prefill_order_applied",
+            "_sara_snapshot", "_sara_selected", "pending_live_order", "last_live_order_result", "prefill_order", "_prefill_order_applied",
             "_user_watchlist", "_active_option_chain", "_oco_position",
         }:
             st.session_state.pop(key, None)
@@ -1199,22 +1220,43 @@ def _fmt_account(profile):
 
 st.markdown("""
 <style>
-.block-container {max-width: 1500px; padding-top: 1rem; padding-bottom: 2rem;}
-[data-testid="stSidebar"] {border-right: 1px solid rgba(128,128,128,.16);}
-[data-testid="stRadio"] > label {display:none;}
-div[role="radiogroup"] {gap:.35rem; flex-wrap:wrap;}
-div[role="radiogroup"] label {border:1px solid rgba(128,128,128,.22); border-radius:9px; padding:5px 12px;}
-div[role="radiogroup"] label:has(input:checked) {border-color:#00b386; background:rgba(0,179,134,.10);}
-.groww-title {font-size:1.55rem;font-weight:750;letter-spacing:-.035em;margin:0;}
-.groww-subtitle {font-size:.88rem;color:#8b9299;margin-top:3px;}
-.stButton button[kind="primary"] {background:#00a878;border-color:#00a878;}
+.stApp {background: radial-gradient(ellipse at 85% 0%, #25204b 0%, transparent 38%), radial-gradient(ellipse at 0% 65%, #12254a 0%, transparent 40%), #090b19;}
+.block-container {max-width: none; padding: 2.8rem 2.2rem 2rem;}
+[data-testid="stHeader"] {background: transparent;}
+[data-testid="stSidebar"] {background: linear-gradient(170deg,#17132e,#0d1429 75%); border-right:1px solid #302b50;}
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:.5rem;}
+.sara-brand {font-size:1.65rem;font-weight:850;letter-spacing:-.06em;color:#c4b5fd;}
+.sara-kicker {font-size:.69rem;letter-spacing:.18em;color:#a5b4fc;font-weight:700;margin-bottom:1rem;}
+.groww-title {font-size:2rem;font-weight:800;letter-spacing:-.045em;color:#f4f0ff;margin:0;}
+.groww-subtitle {font-size:.88rem;color:#a5aecb;margin:4px 0 16px;}
+div[role="radiogroup"] {gap:.4rem;flex-wrap:wrap;}
+div[role="radiogroup"] label {border:1px solid #343653;border-radius:9px;padding:7px 12px;background:#151a30;transition:background .15s,border-color .15s;}
+div[role="radiogroup"] label:hover {border-color:#a78bfa;background:#252044;}
+div[role="radiogroup"] label:has(input:checked) {border-color:#a78bfa;background:linear-gradient(120deg,#5432a4,#254b9a);}
+[data-testid="stSidebar"] div[role="radiogroup"][aria-orientation="vertical"] label {width:100%;}
+.stButton button,.stFormSubmitButton button {border-radius:10px;border:1px solid #49436b;min-height:2.5rem;}
+.stButton button:hover,.stFormSubmitButton button:hover {border-color:#a78bfa;color:#e9ddff;}
+.stButton button[kind="primary"],.stFormSubmitButton button[kind="primary"] {background:linear-gradient(110deg,#6d28d9,#2563eb);border-color:#8b5cf6;color:white;}
+[data-testid="stExpander"], [data-testid="stForm"], [data-testid="stMetric"] {background:#12172b;border:1px solid #302b50;border-radius:14px;}
+[data-testid="stMetric"] {padding:1rem;}
+[data-baseweb="select"] > div, [data-baseweb="input"] {border-radius:9px;}
+[data-testid="stAlert"] {border-radius:10px;}
+@media(max-width:700px){.block-container{padding:3.2rem .9rem 1rem;}.groww-title{font-size:1.6rem;}div[role="radiogroup"] label{padding:5px 8px;}}
+
+.sara-top {font-size:1.8rem; font-weight:900; letter-spacing:-.045em; padding:.5rem 0; color:#f5f3ff;}
+.sara-top span {color:#a78bfa;} .sara-top small {font-size:.65rem; letter-spacing:.18em; color:#7dd3fc;}
+.block-container {padding:2.8rem 1.25rem 1rem;}
+[data-testid="stMetric"] {background:linear-gradient(125deg,#15102f,#0b2039);border:1px solid #5940a0;box-shadow:0 0 15px #5533cc22;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-color:#38316b;}
+[data-testid="stRadio"] label:has(input:checked) {box-shadow:0 0 12px #7938ff55;}
+[data-testid="stSidebar"] {background:linear-gradient(160deg,#160d36,#080e22);}
 </style>
 """, unsafe_allow_html=True)
 
 # ───────────────────────── Dashboard email/password login ─────────────────────────
 supabase_url, supabase_anon_key, auth_redirect_url = _supabase_auth_config()
-st.sidebar.title("📈 Groww Trading Terminal")
-st.sidebar.caption("Email/password dashboard login · Personal Groww connection")
+st.sidebar.markdown('<div class="sara-brand">◈ SARA TRADE</div><div class="sara-kicker">GROWW · TRADING TERMINAL</div>', unsafe_allow_html=True)
+st.sidebar.caption("Personal trading workspace")
 if not supabase_url or not supabase_anon_key:
     st.title("Configure dashboard login")
     st.error("Email/password login is not configured. Add the Supabase project URL and public anon/publishable key to Streamlit Secrets.")
@@ -1289,7 +1331,8 @@ if not master.empty:
 pages = ["Market charts", "F&O charts", "Option chain", "Place order", "Orders", "Portfolio", "Watchlists", "Commodities"]
 if st.session_state.get("_terminal_next_page"):
     st.session_state["_terminal_page"] = st.session_state.pop("_terminal_next_page")
-page = st.sidebar.radio("Workspace", pages, key="_terminal_page")
+st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / CYBER TERMINAL</small></div>', unsafe_allow_html=True)
+page = st.radio("Workspace", pages, horizontal=True, label_visibility="collapsed", key="_terminal_page")
 
 
 def render_market_charts_page():
@@ -1321,32 +1364,81 @@ def render_market_charts_page():
         st.warning("No instruments match this filter.")
         return
     default_key = "NIFTY" if "NIFTY" in options else options[0]
-    symbol = st.sidebar.selectbox("Symbol (type to search)", options, index=options.index(default_key), format_func=lambda k: labels[k], key="symbol_sel")
+    selected = st.session_state.pop("_sara_selected", None)
+    if selected in options:
+        st.session_state["symbol_sel"] = selected
+    symbol = st.selectbox("Symbol (type to search)", options, index=options.index(default_key), format_func=lambda k: labels[k], key="symbol_sel")
     meta = pool[pool.key.eq(symbol)]
     disp_name = meta.display_name.iloc[0] if len(meta) else symbol
     is_index = is_index_key(symbol)
 
-    st.markdown("**Chart range**")
-    rng = st.radio("Chart range", list(RANGES), index=list(RANGES).index("1D"), horizontal=True, label_visibility="collapsed", key="rng")
-    previous_range = st.session_state.get("_groww_previous_range")
-    if previous_range != rng:
-        st.session_state["candle_timeframe"] = RANGES[rng][2]
-        st.session_state["_groww_previous_range"] = rng
-    st.markdown("**Candle interval**")
-    interval = st.radio("Candle interval", INTERVALS, index=INTERVALS.index("5m"), horizontal=True, label_visibility="collapsed", key="candle_timeframe")
-    show_volume = st.checkbox("Show volume", value=False, help="Volume is hidden by default; turn this on to display volume bars.")
-    rdays, ldays, _default_iv = RANGES[rng]
-    load_days = None if rdays is None else max(ldays, rdays)
-    _market_chart_refresh(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume)
-    with st.expander("Market quote and depth"):
-        if st.button("Load full Groww quote and market depth", key="load_depth"):
+    # Overview quotes are fetched only on demand, never on the one-second chart refresh.
+    if st.button("Refresh market snapshot", key="sara_refresh_snapshot") or "_sara_snapshot" not in st.session_state:
+        keys = ["NIFTY", "BSE:SENSEX", "BANKNIFTY", "INDIAVIX"]
+        snapshot = {}
+        for k in keys:
             try:
-                exch, sym = split_key(symbol)
-                g = groww_client()
-                q = g.get_quote(exchange=exch_const(g, symbol), segment=g.SEGMENT_CASH, trading_symbol=sym)
-                st.json(_payload(q))
-            except Exception as exc:
-                st.error(f"Could not load quote/depth: {str(exc)[:300]}")
+                snapshot[k] = quote_with_client(groww_client(), k)
+            except Exception:
+                snapshot[k] = {}
+        st.session_state["_sara_snapshot"] = snapshot
+    for col, (k, label) in zip(st.columns(4), [("NIFTY","NIFTY 50"),("BSE:SENSEX","SENSEX"),("BANKNIFTY","BANK NIFTY"),("INDIAVIX","INDIA VIX")]):
+        q = st.session_state["_sara_snapshot"].get(k, {})
+        value = q.get("last_price")
+        change = q.get("day_change_perc")
+        col.metric(label, f"{float(value):,.2f}" if value is not None else "Unavailable", f"{float(change):+.2f}%" if change is not None else None)
+    st.caption("Market snapshot · Refresh manually · Groww quotes")
+    left, center, right = st.columns([1.15, 3.8, 1.35], gap="small")
+    with left:
+        with st.container(border=True):
+            st.markdown("**☆ Watchlist**")
+            items = st.session_state.get("_user_watchlist", [])
+            watch_keys = [("BSE:" if i["exchange"] == "BSE" else "") + i["trading_symbol"] for i in items] or ["NIFTY", "BANKNIFTY", "RELIANCE", "TCS", "INFY", "HDFCBANK", "SBIN"]
+            for k in watch_keys[:15]:
+                if k in options and st.button(k, key="sara_watch_"+k, use_container_width=True):
+                    st.session_state["_sara_selected"] = k
+                    st.rerun()
+            if st.button("Manage watchlist", key="sara_manage_watch"):
+                st.session_state["_terminal_next_page"] = "Watchlists"
+                st.rerun()
+    with right:
+        with st.container(border=True):
+            st.markdown("**⚡ Trade ticket**")
+            st.write(disp_name)
+            if is_index:
+                st.info("Index is chart-only. Select a tradable stock or F&O contract to place orders.")
+            else:
+                st.caption("Open the existing order ticket to choose Buy/Sell, quantity and review margin.")
+                if st.button("Review order", type="primary", use_container_width=True):
+                    ex, sym = split_key(symbol)
+                    st.session_state["prefill_order"] = {"segment":"CASH", "exchange":ex, "trading_symbol":sym}
+                    st.session_state["_terminal_next_page"] = "Place order"
+                    st.rerun()
+            if st.button("F&O workspace", use_container_width=True):
+                st.session_state["_terminal_next_page"] = "F&O charts"
+                st.rerun()
+    with center:
+        st.markdown("**Chart range**")
+        rng = st.radio("Chart range", list(RANGES), index=list(RANGES).index("1D"), horizontal=True, label_visibility="collapsed", key="rng")
+        previous_range = st.session_state.get("_groww_previous_range")
+        if previous_range != rng:
+            st.session_state["candle_timeframe"] = RANGES[rng][2]
+            st.session_state["_groww_previous_range"] = rng
+        st.markdown("**Candle interval**")
+        interval = st.radio("Candle interval", INTERVALS, index=INTERVALS.index("5m"), horizontal=True, label_visibility="collapsed", key="candle_timeframe")
+        show_volume = st.checkbox("Show volume", value=False, help="Volume is hidden by default; turn this on to display volume bars.")
+        rdays, ldays, _default_iv = RANGES[rng]
+        load_days = None if rdays is None else max(ldays, rdays)
+        _market_chart_refresh(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume)
+        with st.expander("Market quote and depth"):
+            if st.button("Load full Groww quote and market depth", key="load_depth"):
+                try:
+                    exch, sym = split_key(symbol)
+                    g = groww_client()
+                    q = g.get_quote(exchange=exch_const(g, symbol), segment=g.SEGMENT_CASH, trading_symbol=sym)
+                    st.json(_payload(q))
+                except Exception as exc:
+                    st.error(f"Could not load quote/depth: {str(exc)[:300]}")
 
 
 def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_name, show_volume, segment="CASH"):
@@ -1405,7 +1497,7 @@ def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_n
     ack_key = "_groww_chart_ack_" + hashlib.sha1(component_key.encode()).hexdigest()[:12]
     bars = bars_payload(view) if st.session_state.get(ack_key) != chart_token else None
     component_ack = CHART_COMPONENT(bars=bars, config=chart_config, quote=quote,
-                                    height=660, key=component_key, default=None)
+                                    height=740, key=component_key, default=None)
     if isinstance(component_ack, dict) and component_ack.get("chart_token") == chart_token:
         st.session_state[ack_key] = chart_token
     st.caption(f"{len(view):,} candles · {view.index[0]:%d %b %Y %H:%M} → {view.index[-1]:%d %b %Y %H:%M} IST · Drag to pan · scroll to zoom · hover for OHLC.")
