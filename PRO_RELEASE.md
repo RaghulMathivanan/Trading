@@ -1,0 +1,6 @@
+# SARA TRADE Pro — research release
+Deploy all files to your existing Streamlit repository. Keep existing Supabase secrets; do not commit actual tokens. Main file: groww_market_dashboard_v18_2.py. Install requirements.txt and run `streamlit run groww_market_dashboard_v18_2.py`.
+
+Select Pro or Algo mode, then Historical data. Discover expiries and contracts for FNO, choose exact symbol and dates, download batches and export CSV. Backtest Lab uses the downloaded dataset. Time Machine reveals historical candles manually. Weekly review aggregates simulated trades. Open interest reuses the option chain with aggregate OI and PCR. Calculators are arithmetic only.
+
+Data is session-only; export before disconnecting. Groww permissions and coverage may limit downloads. No bulk exchange-wide archive, tick data, historical Greeks, scheduler, automated live orders or persistent replay. Backtests are simplified single-contract simulations, not expiry-aware or margin-aware. Short simulations are hypothetical. No guarantee of profit. Browser and authenticated API tests pending. Light theme is default; no complete dark-theme switch. Reference screenshots inspired layout; video inaccessible. Existing manual order workflow retained.

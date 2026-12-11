@@ -1218,72 +1218,24 @@ def _fmt_account(profile):
     return masked, segments
 
 
-st.markdown("""
-<style>
-.stApp {background: radial-gradient(ellipse at 85% 0%, #25204b 0%, transparent 38%), radial-gradient(ellipse at 0% 65%, #12254a 0%, transparent 40%), #090b19;}
-.block-container {max-width: none; padding: 2.8rem 2.2rem 2rem;}
-[data-testid="stHeader"] {background: transparent;}
-[data-testid="stSidebar"] {background: linear-gradient(170deg,#17132e,#0d1429 75%); border-right:1px solid #302b50;}
-[data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:.5rem;}
-.sara-brand {font-size:1.65rem;font-weight:850;letter-spacing:-.06em;color:#c4b5fd;}
-.sara-kicker {font-size:.69rem;letter-spacing:.18em;color:#a5b4fc;font-weight:700;margin-bottom:1rem;}
-.groww-title {font-size:2rem;font-weight:800;letter-spacing:-.045em;color:#f4f0ff;margin:0;}
-.groww-subtitle {font-size:.88rem;color:#a5aecb;margin:4px 0 16px;}
-div[role="radiogroup"] {gap:.4rem;flex-wrap:wrap;}
-div[role="radiogroup"] label {border:1px solid #343653;border-radius:9px;padding:7px 12px;background:#151a30;transition:background .15s,border-color .15s;}
-div[role="radiogroup"] label:hover {border-color:#a78bfa;background:#252044;}
-div[role="radiogroup"] label:has(input:checked) {border-color:#a78bfa;background:linear-gradient(120deg,#5432a4,#254b9a);}
-[data-testid="stSidebar"] div[role="radiogroup"][aria-orientation="vertical"] label {width:100%;}
-.stButton button,.stFormSubmitButton button {border-radius:10px;border:1px solid #49436b;min-height:2.5rem;}
-.stButton button:hover,.stFormSubmitButton button:hover {border-color:#a78bfa;color:#e9ddff;}
-.stButton button[kind="primary"],.stFormSubmitButton button[kind="primary"] {background:linear-gradient(110deg,#6d28d9,#2563eb);border-color:#8b5cf6;color:white;}
-[data-testid="stExpander"], [data-testid="stForm"], [data-testid="stMetric"] {background:#12172b;border:1px solid #302b50;border-radius:14px;}
-[data-testid="stMetric"] {padding:1rem;}
-[data-baseweb="select"] > div, [data-baseweb="input"] {border-radius:9px;}
-[data-testid="stAlert"] {border-radius:10px;}
-@media(max-width:700px){.block-container{padding:3.2rem .9rem 1rem;}.groww-title{font-size:1.6rem;}div[role="radiogroup"] label{padding:5px 8px;}}
-
-.sara-top {font-size:1.8rem; font-weight:900; letter-spacing:-.045em; padding:.5rem 0; color:#f5f3ff;}
-.sara-top span {color:#a78bfa;} .sara-top small {font-size:.65rem; letter-spacing:.18em; color:#7dd3fc;}
-.block-container {padding:2.8rem 1.25rem 1rem;}
-[data-testid="stMetric"] {background:linear-gradient(125deg,#15102f,#0b2039);border:1px solid #5940a0;box-shadow:0 0 15px #5533cc22;}
-[data-testid="stVerticalBlockBorderWrapper"] {border-color:#38316b;}
-[data-testid="stRadio"] label:has(input:checked) {box-shadow:0 0 12px #7938ff55;}
-[data-testid="stSidebar"] {background:linear-gradient(160deg,#160d36,#080e22);}
-</style>
-""", unsafe_allow_html=True)
-
 st.markdown("""<style>
-.workspace-hero {padding:20px 24px;margin:8px 0 20px;border:1px solid #393568;border-radius:18px;background:linear-gradient(110deg,#221448,#101e40 65%,#10182c);}
-.workspace-hero h1 {font-size:30px!important;line-height:1.2;margin:8px 0;color:#f5f2ff;}
-.workspace-hero p {margin:0;color:#b7c2e0;font-size:14px;}
-.workspace-kicker {font-size:11px;letter-spacing:2px;font-weight:700;color:#9ab8ff;}
-.auth-hero {min-height:240px;display:flex;flex-direction:column;justify-content:center;}
-[data-testid="stMetric"] {padding:16px;background:linear-gradient(135deg,#20183c,#111d35);border:1px solid #393568;border-radius:14px;min-height:100px;}
-[data-testid="stForm"] {padding:20px;border:1px solid #393568;border-radius:16px;background:#10172d;}
-[data-testid="stDataFrame"] {border:1px solid #393568;border-radius:12px;overflow:hidden;}
-[data-testid="stSidebar"] [data-testid="stRadio"] label {width:100%;padding:10px 12px;border-radius:9px;}
-[data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) {background:linear-gradient(100deg,#6332c7,#244e9a);}
-[data-testid="stTabs"] [role="tab"] {padding:10px 20px;font-weight:600;}
-</style>""", unsafe_allow_html=True)
-
-st.markdown("""<style>
-.block-container {padding: 2.2rem 1rem .5rem; max-width:none;}
-[data-testid="stVerticalBlock"] {gap:.45rem;}
-.workspace-hero {padding:8px 14px;margin:0 0 4px;border-radius:10px;}
-.workspace-hero h1 {font-size:21px!important;margin:2px 0;}
-.workspace-hero p {font-size:12px;}
-.sara-top {font-size:1.35rem;padding:0;}
-[data-testid="stMetric"] {padding:7px 12px;min-height:0;}
+.stApp {background: radial-gradient(ellipse at top right,#e0efff,transparent 55%),linear-gradient(125deg,#eae5fa,#f5f2f8 65%);}
+[data-testid="stSidebar"] {background:#f4f2fa;border-right:1px solid #dedbea;}
+[data-testid="stHeader"] {background:transparent;}
+.block-container {max-width:1500px;padding:2rem 1.5rem .7rem;}
+[data-testid="stVerticalBlock"] {gap:.55rem;}
+.sara-brand {font-size:1.3rem;font-weight:850;color:#30216a;letter-spacing:.08em;}
+.sara-kicker,.workspace-kicker {font-size:.68rem;color:#7262a8;letter-spacing:.12em;font-weight:700;}
+.sara-top {font-weight:800;color:#30216a;font-size:1.15rem;} .sara-top small {font-size:.65rem;color:#7665ac;}
+.workspace-hero {padding:8px 0;} .workspace-hero h1 {font-size:24px;margin:0;color:#201b36;} .workspace-hero p {font-size:12px;color:#655f78;margin:0;}
+[data-testid="stMetric"],[data-testid="stForm"],[data-testid="stVerticalBlockBorderWrapper"] {background:#ffffffdb;border:1px solid #e3dfee;border-radius:14px;padding:10px;box-shadow:0 4px 16px #38266a09;}
 [data-testid="stMetricValue"] {font-size:1.35rem;}
-[data-testid="stForm"] {padding:10px;}
-[data-testid="stSidebar"] [data-testid="stRadio"] label {padding:4px 8px;}
-div[role="radiogroup"] label {padding:3px 7px;}
-.stButton button,.stFormSubmitButton button {min-height:2rem;padding:.2rem .55rem;}
-[data-testid="stTabs"] [role="tab"] {padding:5px 12px;}
-iframe[title*="chart_component"] {height:clamp(300px, calc(100dvh - 355px), 720px)!important;}
-@media(max-width:800px){.block-container{padding:3rem .65rem 1rem;}iframe[title*="chart_component"]{height:420px!important;}}
-</style>""", unsafe_allow_html=True)
+[data-testid="stSidebar"] [role="radiogroup"] label {padding:3px 8px;border-radius:7px;}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {background:#e4def8;}
+.stButton button,.stFormSubmitButton button {border-radius:9px;min-height:2rem;}
+.stButton button[kind="primary"],.stFormSubmitButton button[kind="primary"] {background:linear-gradient(110deg,#6636cf,#2766c7);color:white;border:0;}
+iframe[title*="chart_component"] {height:clamp(300px,calc(100dvh - 340px),700px)!important;}
+</style>""",unsafe_allow_html=True)
 
 # ───────────────────────── Dashboard email/password login ─────────────────────────
 supabase_url, supabase_anon_key, auth_redirect_url = _supabase_auth_config()
@@ -1373,13 +1325,13 @@ translations = {"Home":"முகப்பு", "Explore":"சந்தை", "St
 def tr(x):
     return translations.get(x,x) if lang == "தமிழ்" else x
 base_pages = ["Home", "Explore", "Stock details", "Place order", "Orders", "Portfolio", "Watchlists", "Academy", "Paper trading", "Assistant", "Journal"]
-advanced = ["Market charts", "F&O charts", "Option chain", "Payoff", "Multi-chart", "Commodities", "Strategy Studio"]
+advanced = ["Historical data", "Backtest Lab", "Time Machine", "Weekly review", "Calculators", "Open interest", "Market charts", "F&O charts", "Option chain", "Payoff", "Multi-chart", "Commodities", "Strategy Studio"]
 pages = base_pages + (advanced if mode != "Beginner" else [])
 if st.session_state.get("_terminal_next_page"):
     st.session_state["_terminal_page"] = st.session_state.pop("_terminal_next_page")
 if st.session_state.get("_terminal_page") not in pages:
     st.session_state["_terminal_page"] = "Home"
-st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / 3.0 SMART TRADING</small></div>', unsafe_allow_html=True)
+st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / PRO / RESEARCH WORKSPACE</small></div>', unsafe_allow_html=True)
 page = st.sidebar.radio("Workspace", pages, label_visibility="collapsed", key="_terminal_page", format_func=tr)
 def sara_go(target, symbol=None):
     if symbol:
@@ -1721,7 +1673,12 @@ def render_option_chain_page():
     if not chain_df.empty:
         oi = chain_df.set_index("Strike")[["CE OI", "PE OI"]].apply(pd.to_numeric, errors="coerce")
         if oi.notna().any().any():
-            st.bar_chart(oi, height=170, color=["#A78BFA", "#22D3EE"])
+            st.bar_chart(oi, height=280 if page == "Open interest" else 170, color=["#6554c0", "#e28a65"])
+            ce, pe = oi["CE OI"].sum(min_count=1), oi["PE OI"].sum(min_count=1)
+            a,b,c = st.columns(3)
+            a.metric("Call OI", f"{ce:,.0f}" if pd.notna(ce) else "—")
+            b.metric("Put OI", f"{pe:,.0f}" if pd.notna(pe) else "—")
+            c.metric("Put / call ratio", f"{pe/ce:.2f}" if pd.notna(ce) and ce>0 and pd.notna(pe) else "—")
         st.dataframe(chain_df[view_cols].style.set_properties(subset=["Strike"], **{"background-color": "#30215a", "color": "#ffffff"}), use_container_width=True, hide_index=True, height=245)
     st.caption("Greeks and option-chain fields are supplied by Groww; values can be delayed or unavailable for illiquid contracts.")
     st.subheader("Send a contract to the order ticket")
@@ -2218,7 +2175,7 @@ if page == "Market charts":
     render_market_charts_page()
 elif page == "F&O charts":
     render_fno_charts_page()
-elif page == "Option chain":
+elif page in ("Option chain", "Open interest"):
     render_option_chain_page()
 elif page == "Place order":
     render_place_order_page()
@@ -2231,5 +2188,8 @@ elif page == "Watchlists":
 elif page == "Commodities":
     render_commodities_page()
 
+elif page in ("Historical data", "Backtest Lab", "Time Machine", "Weekly review", "Calculators"):
+    from research import render as render_research
+    render_research(page, groww_client())
 else:
     render_sara3(page, master, lambda k: quote_with_client(groww_client(), k), sara_history, sara_go, tr)
