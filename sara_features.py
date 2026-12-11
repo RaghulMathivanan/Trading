@@ -37,7 +37,7 @@ def render(page, master, quote, history, go_page, tr):
             avg=df.close.rolling(20).mean(); sd=df.close.rolling(20).std()
             for y,n in [(avg+2*sd,'Upper band'),(avg-2*sd,'Lower band')]: fig.add_scatter(x=df.index,y=y,name=n,line=dict(dash='dot'))
         if level>0: fig.add_hline(y=level,line_color='#22d3ee')
-        fig.update_layout(template='plotly_dark',paper_bgcolor='#101429',plot_bgcolor='#101429',height=330,margin=dict(l=10,r=10,t=10,b=10),xaxis_rangeslider_visible=False,dragmode='pan')
+        fig.update_layout(template='plotly_white',paper_bgcolor='#ffffff',plot_bgcolor='#ffffff',height=330,margin=dict(l=10,r=10,t=10,b=10),xaxis_rangeslider_visible=False,dragmode='pan')
         st.plotly_chart(fig,use_container_width=True,config={'modeBarButtonsToAdd':['drawline','drawrect','eraseshape'],'displaylogo':False})
     if page=='Home':
         title('Home','Your personal market workspace · quotes are fetched on demand.')
