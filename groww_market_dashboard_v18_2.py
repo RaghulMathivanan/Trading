@@ -1,8 +1,8 @@
 """
-Groww-inspired multi-user trading terminal for NSE/BSE CASH and FNO (v18.2).
+Groww-inspired multi-user trading terminal for NSE/BSE CASH and FNO (v18.2.1).
 
 Run locally:
-    streamlit run groww_trading_terminal_v18.py
+    streamlit run groww_market_dashboard_v18_2.py
 
 Deploy the complete folder (including chart_component/) to Streamlit Community Cloud. Email/password login uses native Streamlit forms.
 Each visitor creates/signs into a dashboard account with email/password, then connects their own Groww account with a personal access token. Groww tokens are session-only; never commit credentials.
@@ -28,7 +28,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Groww Trading Terminal v18.2", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Groww Trading Terminal v18.2.1", page_icon="📈", layout="wide")
 
 GREEN, RED, GREY = "#00b386", "#eb5b3c", "#9aa0a6"
 OHLCV = ["open", "high", "low", "close", "volume"]   # volume is optional in the chart
@@ -738,12 +738,12 @@ def _component_asset_dir(folder_name):
         st.error(
             f"Required Streamlit chart component files are missing: {index_file}. "
             "Upload the complete application package to GitHub. The component folder "
-            "must sit beside groww_trading_terminal_v18.py and contain index.html. "
+            f"must sit beside {Path(__file__).name} and contain index.html. "
             "Folder names are case-sensitive on Streamlit Cloud."
         )
         st.code(
             "repository-root/\n"
-            "├── groww_trading_terminal_v18.py\n"
+            f"├── {Path(__file__).name}\n"
             "└── chart_component/index.html"
         )
         st.stop()
@@ -760,6 +760,69 @@ CHART_COMPONENT = components.declare_component(
 # Email/password dashboard authentication is handled with native Streamlit forms.
 # This avoids the custom-component message bridge that could leave the Sign in button
 # apparently unresponsive on some Streamlit Cloud browsers.
+
+
+
+def _supabase_auth_config():
+    """Read Supabase Auth settings safely from Streamlit Secrets or environment.
+
+    Preferred Streamlit Secrets format:
+        [auth]
+        supabase_url = "https://PROJECT.supabase.co"
+        supabase_anon_key = "PUBLIC_ANON_OR_PUBLISHABLE_KEY"
+        redirect_url = "https://APP.streamlit.app"
+
+    Only a public anon/publishable key is accepted here. Never configure a
+    Supabase service-role or secret key in this application.
+    """
+    secrets_obj = None
+    auth_section = {}
+    root_url = ""
+    root_key = ""
+    root_redirect = ""
+
+    # Access all Streamlit Secrets inside one guard: deployments with no secrets
+    # file should show the normal setup screen instead of raising an exception.
+    try:
+        secrets_obj = st.secrets
+        auth_section = secrets_obj.get("auth", {})
+        root_url = secrets_obj.get("SUPABASE_URL", "")
+        root_key = secrets_obj.get("SUPABASE_ANON_KEY", "")
+        root_redirect = secrets_obj.get("SUPABASE_REDIRECT_URL", "")
+    except Exception:
+        auth_section = {}
+        root_url = root_key = root_redirect = ""
+
+    if not hasattr(auth_section, "get"):
+        auth_section = {}
+
+    url = (
+        auth_section.get("supabase_url")
+        or root_url
+        or os.getenv("SUPABASE_URL", "")
+    )
+    anon_key = (
+        auth_section.get("supabase_anon_key")
+        or root_key
+        or os.getenv("SUPABASE_ANON_KEY", "")
+    )
+    redirect_url = (
+        auth_section.get("redirect_url")
+        or root_redirect
+        or os.getenv("SUPABASE_REDIRECT_URL", "")
+    )
+
+    url = str(url or "").strip().strip('"\'').rstrip("/")
+    anon_key = str(anon_key or "").strip().strip('"')
+    redirect_url = str(redirect_url or "").strip().strip('"')
+
+    if anon_key.startswith("sb_secret_") or "service_role" in anon_key.lower():
+        raise RuntimeError(
+            "The configured Supabase key is a secret/service-role key. "
+            "Use the project's public anon or publishable key instead."
+        )
+
+    return url, anon_key, redirect_url
 
 
 def _supabase_auth_request(endpoint, supabase_url, anon_key, payload=None, access_token=None):
@@ -865,41 +928,89 @@ def _refresh_app_session_if_needed(supabase_url, anon_key):
         return False
 
 
+def _test_supabase_connection(supabase_url, anon_key):
+    """Check that the configured Supabase Auth endpoint is reachable without exposing the key."""
+    try:
+        response = requests.get(
+            f"{supabase_url}/auth/v1/settings",
+            headers={"apikey": anon_key},
+            timeout=12,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Could not reach the Supabase project: {exc}") from exc
+    if response.status_code != 200:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        message = payload.get("msg") or payload.get("message") or payload.get("error")
+        raise RuntimeError(str(message or f"Supabase returned HTTP {response.status_code}.")[:250])
+    return True
+
+
 def _render_dashboard_login(supabase_url, anon_key, redirect_url):
-    """Render reliable native Streamlit email/password registration and login forms."""
+    """Render server-submitted Streamlit forms for Supabase email/password authentication.
+
+    No browser component or postMessage bridge is involved. Every submit action produces
+    a Streamlit rerun and a visible success/error result in this Python script.
+    """
     st.title("📈 Groww Trading Terminal")
     st.caption("Dashboard email/password login · Personal Groww account connection")
     st.info("Sign in to your dashboard account first. You will connect your personal Groww account separately.")
+
     mode = st.radio(
-        "Dashboard account", ["Sign in", "Create account", "Forgot password"],
-        horizontal=True, label_visibility="collapsed", key="_native_auth_mode",
+        "Dashboard account",
+        ["Sign in", "Create account", "Forgot password"],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="_native_auth_mode",
     )
+
     with st.container(border=True):
         if mode == "Sign in":
-            with st.form("native_dashboard_signin", clear_on_submit=True):
-                email = st.text_input("Email address", key="_signin_email")
-                password = st.text_input("Password", type="password")
-                submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+            with st.form("native_dashboard_signin_v2", clear_on_submit=True):
+                email = st.text_input("Email address", key="_signin_email_v2", placeholder="you@example.com")
+                password = st.text_input("Password", type="password", key="_signin_password_v2")
+                submitted = st.form_submit_button(
+                    "Sign in", type="primary", use_container_width=True
+                )
+
             if submitted:
+                st.session_state["_auth_last_action"] = "Sign-in form submitted. Contacting Supabase…"
                 if not email.strip() or not password:
                     st.error("Enter both your email address and password.")
                 else:
                     try:
-                        result = _supabase_auth_request(
-                            "token?grant_type=password", supabase_url, anon_key,
-                            {"email": email.strip().lower(), "password": password},
-                        )
-                        _store_app_session(result, supabase_url, anon_key)
+                        with st.spinner("Verifying your dashboard account with Supabase…"):
+                            result = _supabase_auth_request(
+                                "token?grant_type=password",
+                                supabase_url,
+                                anon_key,
+                                {"email": email.strip().lower(), "password": password},
+                            )
+                            _store_app_session(result, supabase_url, anon_key)
+                        st.session_state["_auth_last_action"] = "Sign-in successful. Opening your dashboard…"
                         st.rerun()
                     except Exception as exc:
-                        st.error(f"Sign-in failed: {str(exc)[:250]}")
+                        message = str(exc)[:250]
+                        st.session_state["_auth_last_action"] = "Sign-in request failed."
+                        if "email not confirmed" in message.lower():
+                            st.error("Your email address is not confirmed. Open the confirmation email from Supabase, verify your address, then sign in again.")
+                        elif "invalid login credentials" in message.lower():
+                            st.error("Email or password is incorrect. Also confirm that this user exists in the Supabase project configured for this app.")
+                        else:
+                            st.error(f"Sign-in failed: {message}")
+
         elif mode == "Create account":
-            with st.form("native_dashboard_signup", clear_on_submit=True):
-                email = st.text_input("Email address", key="_signup_email")
-                password = st.text_input("Create password", type="password")
-                confirm = st.text_input("Confirm password", type="password")
-                submitted = st.form_submit_button("Create account", type="primary", use_container_width=True)
+            with st.form("native_dashboard_signup_v2", clear_on_submit=True):
+                email = st.text_input("Email address", key="_signup_email_v2", placeholder="you@example.com")
+                password = st.text_input("Create password", type="password", key="_signup_password_v2")
+                confirm = st.text_input("Confirm password", type="password", key="_signup_confirm_v2")
+                submitted = st.form_submit_button(
+                    "Create account", type="primary", use_container_width=True
+                )
             if submitted:
+                st.session_state["_auth_last_action"] = "Account creation form submitted. Contacting Supabase…"
                 if not email.strip() or not password:
                     st.error("Enter an email address and password.")
                 elif len(password) < 8:
@@ -911,24 +1022,35 @@ def _render_dashboard_login(supabase_url, anon_key, redirect_url):
                         endpoint = "signup"
                         if redirect_url:
                             endpoint += "?redirect_to=" + quote(redirect_url, safe="")
-                        result = _supabase_auth_request(
-                            endpoint, supabase_url, anon_key,
-                            {"email": email.strip().lower(), "password": password,
-                             "data": {"app": "groww-trading-terminal"}},
-                        )
-                        if result.get("access_token"):
-                            _store_app_session(result, supabase_url, anon_key)
-                            st.success("Account created and signed in.")
-                            st.rerun()
-                        else:
-                            st.success("Account created. Check your email and confirm the address, then return to Sign in.")
+                        with st.spinner("Creating your dashboard account…"):
+                            result = _supabase_auth_request(
+                                endpoint,
+                                supabase_url,
+                                anon_key,
+                                {
+                                    "email": email.strip().lower(),
+                                    "password": password,
+                                    "data": {"app": "groww-trading-terminal"},
+                                },
+                            )
+                            if result.get("access_token"):
+                                _store_app_session(result, supabase_url, anon_key)
+                                st.session_state["_auth_last_action"] = "Account created and signed in."
+                                st.rerun()
+                        st.session_state["_auth_last_action"] = "Account creation request completed."
+                        st.success("Account created. Check your email, confirm the address, then return to Sign in.")
                     except Exception as exc:
+                        st.session_state["_auth_last_action"] = "Account creation request failed."
                         st.error(f"Account creation failed: {str(exc)[:250]}")
+
         else:
-            with st.form("native_dashboard_recovery", clear_on_submit=True):
-                email = st.text_input("Email address", key="_recovery_email")
-                submitted = st.form_submit_button("Send password reset email", type="primary", use_container_width=True)
+            with st.form("native_dashboard_recovery_v2", clear_on_submit=True):
+                email = st.text_input("Email address", key="_recovery_email_v2", placeholder="you@example.com")
+                submitted = st.form_submit_button(
+                    "Send password reset email", type="primary", use_container_width=True
+                )
             if submitted:
+                st.session_state["_auth_last_action"] = "Password reset request submitted. Contacting Supabase…"
                 if not email.strip():
                     st.error("Enter the email address for your dashboard account.")
                 else:
@@ -936,11 +1058,38 @@ def _render_dashboard_login(supabase_url, anon_key, redirect_url):
                         endpoint = "recover"
                         if redirect_url:
                             endpoint += "?redirect_to=" + quote(redirect_url, safe="")
-                        _supabase_auth_request(endpoint, supabase_url, anon_key, {"email": email.strip().lower()})
-                        st.success("If an account exists for this address, Supabase has sent a password recovery email. Follow its instructions.")
+                        with st.spinner("Requesting a password reset email…"):
+                            _supabase_auth_request(
+                                endpoint, supabase_url, anon_key,
+                                {"email": email.strip().lower()},
+                            )
+                        st.session_state["_auth_last_action"] = "Password reset request completed."
+                        st.success("If an account exists for this address, Supabase has sent a recovery email. Follow its instructions.")
                     except Exception as exc:
+                        st.session_state["_auth_last_action"] = "Password reset request failed."
                         st.error(f"Could not request password reset: {str(exc)[:250]}")
-    st.caption("Your password is sent securely to Supabase Auth over HTTPS for verification and is not stored by this app. The app operator can technically access data processed by the server. Never reuse your Groww password here.")
+
+    last_action = st.session_state.get("_auth_last_action")
+    if last_action:
+        st.caption(f"Authentication status: {last_action}")
+
+    with st.expander("Troubleshoot Supabase connection"):
+        st.write("Use this test to confirm that the dashboard can reach your configured Supabase Auth service. It does not sign in or expose your API key.")
+        if st.button("Test Supabase connection", key="test_supabase_connection"):
+            with st.spinner("Checking Supabase Auth endpoint…"):
+                try:
+                    _test_supabase_connection(supabase_url, anon_key)
+                    st.success("Supabase Auth is reachable and the configured public key was accepted.")
+                except Exception as exc:
+                    st.error(f"Supabase connection test failed: {str(exc)[:250]}")
+        try:
+            project_host = requests.utils.urlparse(supabase_url).netloc
+        except Exception:
+            project_host = "Invalid Supabase URL"
+        key_kind = "publishable key" if anon_key.startswith("sb_publishable_") else "legacy anon/public key" if anon_key.count(".") == 2 else "configured public key (format not identified)"
+        st.caption(f"Configured Supabase project: {project_host} · Key type: {key_kind}")
+
+    st.caption("Your dashboard password is sent over HTTPS to Supabase Auth for verification. It is not stored in Streamlit session state or files. The application server processes the submitted password, so only use this app if you trust its operator. Never reuse your Groww password here.")
 
 
 # ───────────────────────── Per-user account connection ─────────────────────────
