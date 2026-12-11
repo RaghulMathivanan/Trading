@@ -11,10 +11,10 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
     #root { width: 100%; background: #090f25; border: 1px solid #5441a0; border-radius: 14px;
       overflow: hidden; }
-    #head { padding: 20px 22px 12px; background: linear-gradient(115deg,#21183d,#131d38); }
+    #head { padding: 8px 12px 4px; background: linear-gradient(115deg,#21183d,#131d38); }
     #instrument { color: #a5aecb; font-size: 13px; font-weight: 550; margin-bottom: 4px; }
     #price-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
-    #price { color: #f4f0ff; font-size: 38px; line-height: 1.2; font-weight: 750; letter-spacing: -.8px; }
+    #price { color: #f4f0ff; font-size: 27px; line-height: 1.2; font-weight: 750; letter-spacing: -.8px; }
     #day-change { font-size: 15px; font-weight: 650; }
     #source { color: #9ba5c7; font-size: 11px; }
     #range-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
@@ -25,7 +25,7 @@
     #legend { position: absolute; left: 14px; top: 7px; z-index: 4; font-size: 11px;
       color: #a5aecb; background: rgba(16,19,38,.94); padding: 3px 6px; border-radius: 4px;
       pointer-events: none; white-space: nowrap; }
-    #chart { width: 100%; height: 600px; }
+    #chart { width: 100%; height: 290px; }
     #error { display: none; padding: 14px; color: #ff4387; font-size: 13px; }
     @media (max-width: 640px) {
       #head { padding: 12px 12px 6px; }
@@ -293,7 +293,13 @@
     if (data.type === "streamlit:render") update(data.args || {});
   });
   window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:componentReady",apiVersion:1}, "*");
-  window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:740}, "*");
+  function fitChart() {
+    const height = Math.max(180, window.innerHeight - $("head").offsetHeight - $("status").offsetHeight - 8);
+    $("chart").style.height = height + "px";
+  }
+  window.addEventListener("resize", fitChart);
+  fitChart();
+  window.parent.postMessage({isStreamlitMessage:true,type:"streamlit:setFrameHeight",height:420}, "*");
 })();
 </script>
 </body>
