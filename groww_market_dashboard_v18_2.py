@@ -28,7 +28,7 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Sara Trade | Groww Terminal", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Sara Trade | Groww Terminal", page_icon="📈", layout="wide", initial_sidebar_state="expanded")
 
 GREEN, RED, GREY = "#00b386", "#eb5b3c", "#9aa0a6"
 OHLCV = ["open", "high", "low", "close", "volume"]   # volume is optional in the chart
@@ -1253,6 +1253,38 @@ div[role="radiogroup"] label:has(input:checked) {border-color:#a78bfa;background
 </style>
 """, unsafe_allow_html=True)
 
+st.markdown("""<style>
+.workspace-hero {padding:20px 24px;margin:8px 0 20px;border:1px solid #393568;border-radius:18px;background:linear-gradient(110deg,#221448,#101e40 65%,#10182c);}
+.workspace-hero h1 {font-size:30px!important;line-height:1.2;margin:8px 0;color:#f5f2ff;}
+.workspace-hero p {margin:0;color:#b7c2e0;font-size:14px;}
+.workspace-kicker {font-size:11px;letter-spacing:2px;font-weight:700;color:#9ab8ff;}
+.auth-hero {min-height:240px;display:flex;flex-direction:column;justify-content:center;}
+[data-testid="stMetric"] {padding:16px;background:linear-gradient(135deg,#20183c,#111d35);border:1px solid #393568;border-radius:14px;min-height:100px;}
+[data-testid="stForm"] {padding:20px;border:1px solid #393568;border-radius:16px;background:#10172d;}
+[data-testid="stDataFrame"] {border:1px solid #393568;border-radius:12px;overflow:hidden;}
+[data-testid="stSidebar"] [data-testid="stRadio"] label {width:100%;padding:10px 12px;border-radius:9px;}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) {background:linear-gradient(100deg,#6332c7,#244e9a);}
+[data-testid="stTabs"] [role="tab"] {padding:10px 20px;font-weight:600;}
+</style>""", unsafe_allow_html=True)
+
+st.markdown("""<style>
+.block-container {padding: 2.2rem 1rem .5rem; max-width:none;}
+[data-testid="stVerticalBlock"] {gap:.45rem;}
+.workspace-hero {padding:8px 14px;margin:0 0 4px;border-radius:10px;}
+.workspace-hero h1 {font-size:21px!important;margin:2px 0;}
+.workspace-hero p {font-size:12px;}
+.sara-top {font-size:1.35rem;padding:0;}
+[data-testid="stMetric"] {padding:7px 12px;min-height:0;}
+[data-testid="stMetricValue"] {font-size:1.35rem;}
+[data-testid="stForm"] {padding:10px;}
+[data-testid="stSidebar"] [data-testid="stRadio"] label {padding:4px 8px;}
+div[role="radiogroup"] label {padding:3px 7px;}
+.stButton button,.stFormSubmitButton button {min-height:2rem;padding:.2rem .55rem;}
+[data-testid="stTabs"] [role="tab"] {padding:5px 12px;}
+iframe[title*="chart_component"] {height:clamp(300px, calc(100dvh - 355px), 720px)!important;}
+@media(max-width:800px){.block-container{padding:3rem .65rem 1rem;}iframe[title*="chart_component"]{height:420px!important;}}
+</style>""", unsafe_allow_html=True)
+
 # ───────────────────────── Dashboard email/password login ─────────────────────────
 supabase_url, supabase_anon_key, auth_redirect_url = _supabase_auth_config()
 st.sidebar.markdown('<div class="sara-brand">◈ SARA TRADE</div><div class="sara-kicker">GROWW · TRADING TERMINAL</div>', unsafe_allow_html=True)
@@ -1274,7 +1306,13 @@ if st.session_state.get("_app_user_id"):
 if not st.session_state.get("_app_user_id"):
     if st.session_state.get("_app_auth_error"):
         st.error(st.session_state.pop("_app_auth_error"))
-    _render_dashboard_login(supabase_url, supabase_anon_key, auth_redirect_url)
+    intro, auth_panel = st.columns([1, 1], gap="large")
+    with intro:
+        st.markdown('<div class="workspace-hero auth-hero"><div class="workspace-kicker">SARA TRADE / PRIVATE WORKSPACE</div><h1>Trade with clarity.</h1><p>Markets, derivatives, portfolio and execution in one workspace.</p></div>', unsafe_allow_html=True)
+        st.markdown("### Your account. Your connection.")
+        st.write("Sign in with your dashboard account, then connect your own Groww API credentials.")
+    with auth_panel:
+        _render_dashboard_login(supabase_url, supabase_anon_key, auth_redirect_url)
     st.stop()
 
 st.sidebar.success(f"Signed in · {st.session_state.get('_app_user_email', 'Dashboard user')}")
@@ -1332,11 +1370,14 @@ pages = ["Market charts", "F&O charts", "Option chain", "Place order", "Orders",
 if st.session_state.get("_terminal_next_page"):
     st.session_state["_terminal_page"] = st.session_state.pop("_terminal_next_page")
 st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / CYBER TERMINAL</small></div>', unsafe_allow_html=True)
-page = st.radio("Workspace", pages, horizontal=True, label_visibility="collapsed", key="_terminal_page")
+page = st.sidebar.radio("Workspace", pages, label_visibility="collapsed", key="_terminal_page", format_func=lambda x: {"Market charts":"◈  Markets", "F&O charts":"⌁  F&O charts", "Option chain":"▦  Option chain", "Place order":"⇄  Trade ticket", "Orders":"☷  Orders", "Portfolio":"▣  Portfolio", "Watchlists":"☆  Watchlists", "Commodities":"◇  Commodities"}[x])
 
+
+def workspace_header(kicker, title, subtitle):
+    st.markdown(f'<div class="workspace-hero"><div class="workspace-kicker">{kicker}</div><h1>{title}</h1><p>{subtitle}</p></div>', unsafe_allow_html=True)
 
 def render_market_charts_page():
-    st.markdown('<div class="groww-title">Market charts</div><div class="groww-subtitle">Groww instrument master · NSE and BSE cash market</div>', unsafe_allow_html=True)
+    workspace_header('01 / MARKET WORKSPACE', 'Market overview', 'Explore instruments, monitor prices and analyse candles.')
     if master.empty:
         st.error("The Groww instrument master could not be loaded.")
         return
@@ -1387,10 +1428,10 @@ def render_market_charts_page():
         value = q.get("last_price")
         change = q.get("day_change_perc")
         col.metric(label, f"{float(value):,.2f}" if value is not None else "Unavailable", f"{float(change):+.2f}%" if change is not None else None)
-    st.caption("Market snapshot · Refresh manually · Groww quotes")
-    left, center, right = st.columns([1.15, 3.8, 1.35], gap="small")
+    
+    left, center, right = st.columns([1.05, 4.5, 1.15], gap="small")
     with left:
-        with st.container(border=True):
+        with st.container(height=320, border=True):
             st.markdown("**☆ Watchlist**")
             items = st.session_state.get("_user_watchlist", [])
             watch_keys = [("BSE:" if i["exchange"] == "BSE" else "") + i["trading_symbol"] for i in items] or ["NIFTY", "BANKNIFTY", "RELIANCE", "TCS", "INFY", "HDFCBANK", "SBIN"]
@@ -1418,13 +1459,13 @@ def render_market_charts_page():
                 st.session_state["_terminal_next_page"] = "F&O charts"
                 st.rerun()
     with center:
-        st.markdown("**Chart range**")
+        
         rng = st.radio("Chart range", list(RANGES), index=list(RANGES).index("1D"), horizontal=True, label_visibility="collapsed", key="rng")
         previous_range = st.session_state.get("_groww_previous_range")
         if previous_range != rng:
             st.session_state["candle_timeframe"] = RANGES[rng][2]
             st.session_state["_groww_previous_range"] = rng
-        st.markdown("**Candle interval**")
+        
         interval = st.radio("Candle interval", INTERVALS, index=INTERVALS.index("5m"), horizontal=True, label_visibility="collapsed", key="candle_timeframe")
         show_volume = st.checkbox("Show volume", value=False, help="Volume is hidden by default; turn this on to display volume bars.")
         rdays, ldays, _default_iv = RANGES[rng]
@@ -1497,7 +1538,7 @@ def render_market_view(symbol, interval, rng, rdays, load_days, is_index, disp_n
     ack_key = "_groww_chart_ack_" + hashlib.sha1(component_key.encode()).hexdigest()[:12]
     bars = bars_payload(view) if st.session_state.get(ack_key) != chart_token else None
     component_ack = CHART_COMPONENT(bars=bars, config=chart_config, quote=quote,
-                                    height=740, key=component_key, default=None)
+                                    height=420, key=component_key, default=None)
     if isinstance(component_ack, dict) and component_ack.get("chart_token") == chart_token:
         st.session_state[ack_key] = chart_token
     st.caption(f"{len(view):,} candles · {view.index[0]:%d %b %Y %H:%M} → {view.index[-1]:%d %b %Y %H:%M} IST · Drag to pan · scroll to zoom · hover for OHLC.")
@@ -1526,7 +1567,7 @@ def _records(response, preferred_key):
 
 
 def render_fno_charts_page():
-    st.markdown('<div class="groww-title">F&O contract charts</div><div class="groww-subtitle">NSE/BSE futures and options · historical candles and per-user live feed</div>', unsafe_allow_html=True)
+    workspace_header('02 / DERIVATIVES', 'Futures & options', 'Select a contract and explore its price action.')
     if "FNO" not in (profile.get("active_segments") or []):
         st.warning("F&O is not enabled on this Groww account.")
         return
@@ -1539,19 +1580,20 @@ def render_fno_charts_page():
     if fno.empty:
         st.warning("No F&O contracts were returned for the exchanges enabled on this account.")
         return
-    exchange = st.selectbox("Exchange", sorted(fno.exchange.unique()), key="fno_chart_exchange")
+    filters = st.columns(3)
+    exchange = filters[0].selectbox("Exchange", sorted(fno.exchange.unique()), key="fno_chart_exchange")
     fno = fno[fno.exchange.eq(exchange)]
     underlyings = sorted(fno.underlying_symbol.fillna("").astype(str).replace("", np.nan).dropna().unique())
     if not underlyings:
         st.warning("No F&O underlyings are available in the instrument master.")
         return
-    underlying = st.selectbox("Underlying", underlyings, key="fno_chart_underlying")
+    underlying = filters[1].selectbox("Underlying", underlyings, key="fno_chart_underlying")
     fno = fno[fno.underlying_symbol.eq(underlying) & (fno.expiry_date.dt.date >= pd.Timestamp.now(tz=MARKET_TZ).date())]
     expiries = sorted(fno.expiry_date.dt.date.astype(str).unique().tolist())
     if not expiries:
         st.info("No upcoming contract expiry was returned for this underlying.")
         return
-    expiry = st.selectbox("Expiry", expiries, key="fno_chart_expiry")
+    expiry = filters[2].selectbox("Expiry", expiries, key="fno_chart_expiry")
     fno = fno[fno.expiry_date.dt.date.astype(str).eq(expiry)]
     type_choice = st.radio("Contract type", ["All", "Futures", "Calls (CE)", "Puts (PE)"], horizontal=True, key="fno_chart_type")
     if type_choice == "Futures":
@@ -1569,13 +1611,13 @@ def render_fno_charts_page():
     contract = st.selectbox("Contract", contracts, format_func=lambda x: label_map[x], key="fno_chart_contract")
     row = fno[fno.trading_symbol.eq(contract)].iloc[0]
     symbol_key = ("BSE:" if exchange == "BSE" else "") + contract
-    st.markdown("**Chart range**")
+    
     rng = st.radio("F&O chart range", list(RANGES), index=0, horizontal=True, label_visibility="collapsed", key="fno_rng")
     previous_range = st.session_state.get("_fno_previous_range")
     if previous_range != rng:
         st.session_state["fno_candle_timeframe"] = RANGES[rng][2]
         st.session_state["_fno_previous_range"] = rng
-    st.markdown("**Candle interval**")
+    
     interval = st.radio("F&O candle interval", INTERVALS, index=INTERVALS.index("5m"), horizontal=True, label_visibility="collapsed", key="fno_candle_timeframe")
     show_volume = st.checkbox("Show volume", value=False, key="fno_show_volume")
     rdays, ldays, _default_iv = RANGES[rng]
@@ -1589,7 +1631,7 @@ def render_fno_charts_page():
 
 
 def render_option_chain_page():
-    st.markdown('<div class="groww-title">Option chain</div><div class="groww-subtitle">NSE/BSE F&O · LTP · OI · volume · Greeks</div>', unsafe_allow_html=True)
+    workspace_header('03 / DERIVATIVES', 'Option chain', 'Compare calls, puts, open interest and Greeks.')
     g = groww_client()
     if "FNO" not in (profile.get("active_segments") or []):
         st.warning("F&O is not listed as an enabled segment on this Groww account.")
@@ -1602,12 +1644,13 @@ def render_option_chain_page():
     if not allowed_exchanges:
         st.warning("No enabled exchange permission was returned for this Groww account.")
         return
-    exchange = st.selectbox("Exchange", allowed_exchanges, key="chain_exchange")
+    filters = st.columns(3)
+    exchange = filters[0].selectbox("Exchange", allowed_exchanges, key="chain_exchange")
     underlyings = sorted(fno[fno.exchange.eq(exchange)].underlying_symbol.replace("", np.nan).dropna().unique().tolist())
     if not underlyings:
         st.warning(f"No F&O underlyings found for {exchange}.")
         return
-    underlying = st.selectbox("Underlying", underlyings, index=underlyings.index("NIFTY") if "NIFTY" in underlyings else 0, key="chain_underlying")
+    underlying = filters[1].selectbox("Underlying", underlyings, index=underlyings.index("NIFTY") if "NIFTY" in underlyings else 0, key="chain_underlying")
     today = pd.Timestamp.now(tz=MARKET_TZ).date()
     try:
         exconst = g.EXCHANGE_NSE if exchange == "NSE" else g.EXCHANGE_BSE
@@ -1623,7 +1666,7 @@ def render_option_chain_page():
     if not expiries:
         st.info("No upcoming expiry was returned by Groww for this underlying.")
         return
-    expiry = st.selectbox("Expiry date", expiries, key="chain_expiry")
+    expiry = filters[2].selectbox("Expiry date", expiries, key="chain_expiry")
     if st.button("Load option chain", type="primary", key="load_chain"):
         try:
             chain_response = g.get_option_chain(exchange=exconst, underlying=underlying, expiry_date=expiry)
@@ -1653,7 +1696,14 @@ def render_option_chain_page():
         })
     chain_df = pd.DataFrame(rows)
     view_cols = ["CE LTP", "CE OI", "CE Vol", "CE IV", "CE Delta", "Strike", "PE Delta", "PE IV", "PE Vol", "PE OI", "PE LTP"]
-    st.dataframe(chain_df[view_cols], use_container_width=True, hide_index=True, height=560)
+    for col, (label, value) in zip(st.columns(3), [("Underlying", underlying), ("Expiry", str(expiry)), ("Strikes returned", len(chain_df))]):
+        col.metric(label, value)
+    st.markdown("**Calls (CE) · Strike ladder · Puts (PE)**")
+    if not chain_df.empty:
+        oi = chain_df.set_index("Strike")[["CE OI", "PE OI"]].apply(pd.to_numeric, errors="coerce")
+        if oi.notna().any().any():
+            st.bar_chart(oi, height=170, color=["#A78BFA", "#22D3EE"])
+        st.dataframe(chain_df[view_cols].style.set_properties(subset=["Strike"], **{"background-color": "#30215a", "color": "#ffffff"}), use_container_width=True, hide_index=True, height=245)
     st.caption("Greeks and option-chain fields are supplied by Groww; values can be delayed or unavailable for illiquid contracts.")
     st.subheader("Send a contract to the order ticket")
     available = []
@@ -1694,7 +1744,7 @@ def _order_constants(g):
 
 
 def render_place_order_page():
-    st.markdown('<div class="groww-title">Place order</div><div class="groww-subtitle">Live orders are sent to your connected Groww account only</div>', unsafe_allow_html=True)
+    workspace_header('04 / EXECUTION', 'Trade ticket', 'Build an order, review margin and explicitly confirm execution.')
     g = groww_client()
     available_segments = profile.get("active_segments") or []
     if master.empty:
@@ -1713,7 +1763,8 @@ def render_place_order_page():
     default_seg = prefill.get("segment", "CASH") if prefill.get("segment") in seg_options else seg_options[0]
     if "trade_segment" not in st.session_state:
         st.session_state["trade_segment"] = default_seg
-    segment = st.radio("Segment", seg_options, horizontal=True, key="trade_segment")
+    filters = st.columns(2)
+    segment = filters[0].radio("Segment", seg_options, horizontal=True, key="trade_segment")
     inst = master[master.segment.eq(segment)].copy()
     exchange_allowed = {
         "NSE": bool(profile.get("nse_enabled", False)),
@@ -1724,7 +1775,7 @@ def render_place_order_page():
         st.warning("This Groww account has no enabled exchange permission for the selected segment.")
         return
     default_ex = prefill.get("exchange") if prefill.get("exchange") in exchange_options else exchange_options[0]
-    exchange = st.selectbox("Exchange", exchange_options, index=exchange_options.index(default_ex), key="trade_exchange")
+    exchange = filters[1].selectbox("Exchange", exchange_options, index=exchange_options.index(default_ex), key="trade_exchange")
     inst = inst[inst.exchange.eq(exchange)].copy()
     if segment == "FNO" and "expiry_date" in inst:
         inst = inst[inst.expiry_date.isna() | (inst.expiry_date.dt.date >= pd.Timestamp.now(tz=MARKET_TZ).date())]
@@ -1752,14 +1803,16 @@ def render_place_order_page():
     sell_allowed = str(chosen.get("sell_allowed", "1")).strip().lower() not in {"0", "false", "no"}
     st.caption(f"Instrument: {chosen.get('name') or trading_symbol} · Lot size: {lot_size} · Tick size: {chosen.get('tick_size', '—')}")
     with st.form("order_preview_form"):
-        side = st.radio("Action", ["BUY", "SELL"], horizontal=True)
-        quantity = st.number_input("Quantity", min_value=lot_size, value=lot_size, step=lot_size, help="F&O quantity must be in valid lot-size multiples.")
+        st.markdown("### 01 · Order parameters")
+        ticket_left, ticket_right = st.columns(2)
+        side = ticket_left.radio("Action", ["BUY", "SELL"], horizontal=True)
+        quantity = ticket_right.number_input("Quantity", min_value=lot_size, value=lot_size, step=lot_size, help="F&O quantity must be in valid lot-size multiples.")
         products = ["CNC", "MIS"] if segment == "CASH" else ["NRML", "MIS"]
-        product = st.selectbox("Product", products, index=0)
+        product = ticket_left.selectbox("Product", products, index=0)
         type_map = _order_constants(g)
-        order_type_label = st.selectbox("Order type", list(type_map.keys()), index=0)
-        limit_price = st.number_input("Limit price (₹)", min_value=0.0, value=0.0, step=0.05, format="%.2f")
-        trigger_price = st.number_input("Trigger price (₹)", min_value=0.0, value=0.0, step=0.05, format="%.2f")
+        order_type_label = ticket_right.selectbox("Order type", list(type_map.keys()), index=0)
+        limit_price = ticket_left.number_input("Limit price (₹)", min_value=0.0, value=0.0, step=0.05, format="%.2f")
+        trigger_price = ticket_right.number_input("Trigger price (₹)", min_value=0.0, value=0.0, step=0.05, format="%.2f")
         preview = st.form_submit_button("Calculate margin and review", type="primary")
     if preview:
         allowed = buy_allowed if side == "BUY" else sell_allowed
@@ -1811,9 +1864,12 @@ def render_place_order_page():
         st.divider()
         st.subheader("Order confirmation")
         st.warning("This is a REAL order. Confirm the symbol, side, quantity, product and price before submission. Market orders can execute at a different price from the last quote.")
-        st.write(pending["summary"])
-        st.write("Required margin estimate from Groww:")
-        st.json(_payload(pending["margin"]))
+        summary = pending["summary"]
+        for col, (label, key) in zip(st.columns(4), [("Instrument", "symbol"), ("Side", "side"), ("Quantity", "quantity"), ("Product", "product")]):
+            col.metric(label, str(summary.get(key, "—")))
+        with st.expander("Full order parameters and margin estimate", expanded=True):
+            st.write(pending["api_args"])
+            st.json(_payload(pending["margin"]))
         with st.form("live_order_confirmation"):
             confirm = st.checkbox("I understand this will submit a real order to my Groww account.")
             phrase = st.text_input('Type PLACE to enable submission')
@@ -1974,7 +2030,7 @@ def render_place_order_page():
 
 
 def render_orders_page():
-    st.markdown("<div class='groww-title'>Orders</div><div class='groww-subtitle'>Today's orders for the connected Groww account</div>", unsafe_allow_html=True)
+    workspace_header('05 / EXECUTION', 'Order centre', 'Track and manage orders from your connected account.')
     g = groww_client()
     if st.button("Refresh orders", key="refresh_orders"):
         st.rerun()
@@ -1983,7 +2039,12 @@ def render_orders_page():
         orders = _records(response, "order_list")
         if orders:
             frame = pd.DataFrame(orders)
-            st.dataframe(frame, use_container_width=True, hide_index=True)
+            status = frame.get("order_status", pd.Series(["UNKNOWN"] * len(frame))).astype(str).str.upper()
+            for col, (label, count) in zip(st.columns(4), [("Returned orders", len(frame)), ("Completed", status.isin(["COMPLETED", "EXECUTED", "FILLED"]).sum()), ("Open / pending", status.isin(["OPEN", "PENDING", "TRIGGER PENDING", "PARTIALLY FILLED"]).sum()), ("Rejected / cancelled", status.isin(["REJECTED", "CANCELLED", "CANCELED"]).sum())]):
+                col.metric(label, int(count))
+            st.bar_chart(status.value_counts().rename("Orders"), height=150)
+            st.markdown("### Order activity")
+            st.dataframe(frame, use_container_width=True, hide_index=True, height=220)
             open_orders = frame[frame.get("order_status", pd.Series(dtype=str)).astype(str).str.upper().isin(["OPEN", "PENDING", "TRIGGER PENDING", "PARTIALLY FILLED"])] if "order_status" in frame else pd.DataFrame()
             if not open_orders.empty:
                 st.subheader("Modify or cancel an open order")
@@ -2026,8 +2087,22 @@ def render_orders_page():
         st.error(f"Could not retrieve order list: {str(exc)[:300]}")
 
 
+def portfolio_visual(frame, kind):
+    # Plot only numeric fields actually returned by the broker; never invent P&L.
+    symbol = next((k for k in ("trading_symbol", "symbol", "isin") if k in frame), None)
+    fields = ("quantity", "net_quantity") if kind == "holdings" else ("net_quantity", "quantity", "realised_pnl", "unrealised_pnl")
+    numeric = [k for k in fields if k in frame]
+    if symbol and numeric:
+        field = st.selectbox("Chart metric", numeric, key="portfolio_metric_" + kind)
+        values = pd.to_numeric(frame[field], errors="coerce")
+        data = pd.DataFrame({"Instrument": frame[symbol].astype(str), field: values}).dropna()
+        if not data.empty:
+            st.bar_chart(data.groupby("Instrument")[field].sum(), height=210)
+    st.dataframe(frame, use_container_width=True, hide_index=True, height=230)
+
+
 def render_portfolio_page():
-    st.markdown('<div class="groww-title">Portfolio & margin</div><div class="groww-subtitle">Private account information from your own Groww profile</div>', unsafe_allow_html=True)
+    workspace_header('06 / ACCOUNT', 'Your portfolio', 'Monitor cash, margin, holdings and positions.')
     g = groww_client()
     if st.button("Refresh portfolio", key="refresh_portfolio"):
         st.rerun()
@@ -2042,14 +2117,14 @@ def render_portfolio_page():
                 st.json(margin)
     except Exception as exc:
         st.warning(f"Margin details unavailable: {str(exc)[:250]}")
-    left, right = st.columns(2)
+    left, right = st.tabs(["Holdings", "Positions"])
     with left:
         st.subheader("Holdings")
         try:
             holdings_resp = g.get_holdings_for_user(timeout=5)
             holdings = _records(holdings_resp, "holdings")
             if holdings:
-                st.dataframe(pd.DataFrame(holdings), use_container_width=True, hide_index=True)
+                portfolio_visual(pd.DataFrame(holdings), "holdings")
             else:
                 st.info("No holdings returned.")
         except Exception as exc:
@@ -2060,7 +2135,7 @@ def render_portfolio_page():
             pos_resp = g.get_positions_for_user()
             positions = _records(pos_resp, "positions")
             if positions:
-                st.dataframe(pd.DataFrame(positions), use_container_width=True, hide_index=True)
+                portfolio_visual(pd.DataFrame(positions), "positions")
             else:
                 st.info("No open positions returned.")
         except Exception as exc:
@@ -2068,7 +2143,7 @@ def render_portfolio_page():
 
 
 def render_watchlists_page():
-    st.markdown('<div class="groww-title">Watchlists</div><div class="groww-subtitle">Temporary watchlists scoped to this browser session</div>', unsafe_allow_html=True)
+    workspace_header('07 / RESEARCH', 'Your watchlists', 'Build a personal list of instruments to monitor.')
     if master.empty:
         st.error("Instrument master unavailable.")
         return
@@ -2077,8 +2152,9 @@ def render_watchlists_page():
     choices = master[master.segment.eq("CASH")].copy()
     choices["label"] = choices.exchange + " · " + choices.trading_symbol + " — " + choices.name
     choices = choices.drop_duplicates("label").sort_values("label")
-    selected = st.selectbox("Add instrument", choices.label.tolist(), key="watch_add_select")
-    if st.button("Add to watchlist"):
+    search_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
+    selected = search_col.selectbox("Add instrument", choices.label.tolist(), key="watch_add_select")
+    if action_col.button("Add to watchlist", use_container_width=True):
         row = choices[choices.label.eq(selected)].iloc[0]
         item = {"exchange": row.exchange, "segment": row.segment, "trading_symbol": row.trading_symbol}
         if item not in st.session_state["_user_watchlist"]:
@@ -2095,14 +2171,24 @@ def render_watchlists_page():
             rows.append({**item, "last_price": q.get("last_price"), "day_change": q.get("day_change"), "day_change_perc": q.get("day_change_perc")})
         except Exception as exc:
             rows.append({**item, "quote_error": str(exc)[:140]})
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    watch_frame = pd.DataFrame(rows)
+    changes = pd.to_numeric(watch_frame.get("day_change_perc", pd.Series(dtype=float)), errors="coerce")
+    for col, (label, value) in zip(st.columns(3), [("Instruments", len(items)), ("Advancing", int((changes > 0).sum())), ("Declining", int((changes < 0).sum()))]):
+        col.metric(label, value)
+    if "day_change_perc" in watch_frame:
+        moves = watch_frame.assign(change=pd.to_numeric(watch_frame["day_change_perc"], errors="coerce")).dropna(subset=["change"])
+        if not moves.empty:
+            st.bar_chart(moves.set_index("trading_symbol")["change"], height=200)
+    st.dataframe(watch_frame, use_container_width=True, hide_index=True, height=220)
     if st.button("Clear watchlist"):
         st.session_state["_user_watchlist"] = []
         st.rerun()
 
 
 def render_commodities_page():
-    st.markdown('<div class="groww-title">Commodities</div><div class="groww-subtitle">MCX availability check</div>', unsafe_allow_html=True)
+    workspace_header('08 / MARKETS', 'Commodities', 'Check supported trading capabilities.')
+    for col, (label, value) in zip(st.columns(3), [("Exchange", "MCX"), ("API orders", "Unavailable"), ("Quotes", "Not enabled")]):
+        col.metric(label, value)
     st.info("The current documented Groww Trading API does not provide a supported MCX commodity trading flow in the User/Profile and cURL API references. This terminal therefore does not display fabricated commodity prices or submit commodity orders.")
     st.markdown("Groww's Python SDK introduction page contains a broader MCX support statement, but its current API introduction and user-profile notes explicitly state that MCX/COMMODITY trading is unsupported. We are treating the explicit endpoint/profile limitations as authoritative until Groww confirms otherwise.")
     st.markdown("[Groww API introduction](https://groww.in/trade-api/docs/curl) · [Groww user profile API](https://groww.in/trade-api/docs/curl/user) · [Python SDK introduction](https://groww.in/trade-api/docs/python-sdk)")
