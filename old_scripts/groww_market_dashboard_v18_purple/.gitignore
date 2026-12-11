@@ -1,0 +1,11 @@
+
+# Live market data cache
+data_cache/
+
+# Python generated files
+__pycache__/
+*.pyc
+
+# Environment and secrets
+.env
+.streamlit/secrets.toml

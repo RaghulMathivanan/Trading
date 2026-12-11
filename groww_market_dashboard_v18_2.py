@@ -896,7 +896,7 @@ def _store_app_session(auth_result, supabase_url, anon_key):
 
 def _clear_app_login():
     for key in list(st.session_state.keys()):
-        if key.startswith("_app_"):
+        if key.startswith(("_app_", "_s3_")) or key == "_user_watchlist":
             st.session_state.pop(key, None)
 
 
@@ -1366,11 +1366,30 @@ if not master.empty:
         for row in master.itertuples() if row.groww_symbol
     }
 
-pages = ["Market charts", "F&O charts", "Option chain", "Place order", "Orders", "Portfolio", "Watchlists", "Commodities"]
+from sara_features import render as render_sara3
+mode = st.sidebar.radio("Experience", ["Beginner", "Pro", "Algo"], key="_s3_mode", horizontal=True)
+lang = st.sidebar.selectbox("Language / மொழி", ["English", "தமிழ்"], key="_s3_lang")
+translations = {"Home":"முகப்பு", "Explore":"சந்தை", "Stock details":"பங்கு விவரம்", "Portfolio":"முதலீடுகள்", "Watchlists":"கண்காணிப்பு", "Academy":"கற்றல்", "Paper trading":"பயிற்சி வர்த்தகம்", "Orders":"ஆணைகள்", "Place order":"வர்த்தகம்", "Instrument":"பங்கு", "Journal":"குறிப்பேடு", "Assistant":"உதவி", "Strategy Studio":"உத்தி சோதனை"}
+def tr(x):
+    return translations.get(x,x) if lang == "தமிழ்" else x
+base_pages = ["Home", "Explore", "Stock details", "Place order", "Orders", "Portfolio", "Watchlists", "Academy", "Paper trading", "Assistant", "Journal"]
+advanced = ["Market charts", "F&O charts", "Option chain", "Payoff", "Multi-chart", "Commodities", "Strategy Studio"]
+pages = base_pages + (advanced if mode != "Beginner" else [])
 if st.session_state.get("_terminal_next_page"):
     st.session_state["_terminal_page"] = st.session_state.pop("_terminal_next_page")
-st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / CYBER TERMINAL</small></div>', unsafe_allow_html=True)
-page = st.sidebar.radio("Workspace", pages, label_visibility="collapsed", key="_terminal_page", format_func=lambda x: {"Market charts":"◈  Markets", "F&O charts":"⌁  F&O charts", "Option chain":"▦  Option chain", "Place order":"⇄  Trade ticket", "Orders":"☷  Orders", "Portfolio":"▣  Portfolio", "Watchlists":"☆  Watchlists", "Commodities":"◇  Commodities"}[x])
+if st.session_state.get("_terminal_page") not in pages:
+    st.session_state["_terminal_page"] = "Home"
+st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / 3.0 SMART TRADING</small></div>', unsafe_allow_html=True)
+page = st.sidebar.radio("Workspace", pages, label_visibility="collapsed", key="_terminal_page", format_func=tr)
+def sara_go(target, symbol=None):
+    if symbol:
+        ex, sym = split_key(symbol)
+        st.session_state["prefill_order"] = {"segment":"CASH", "exchange":ex, "trading_symbol":sym}
+        st.session_state.pop("_prefill_order_applied", None)
+    st.session_state["_terminal_next_page"] = target
+    st.rerun()
+def sara_history(symbol, interval):
+    return load_data(symbol, interval, 365 if interval == "1d" else 14, is_index_key(symbol), st.session_state["_groww_account_scope"], "CASH")
 
 
 def workspace_header(kicker, title, subtitle):
@@ -2211,3 +2230,6 @@ elif page == "Watchlists":
     render_watchlists_page()
 elif page == "Commodities":
     render_commodities_page()
+
+else:
+    render_sara3(page, master, lambda k: quote_with_client(groww_client(), k), sara_history, sara_go, tr)
