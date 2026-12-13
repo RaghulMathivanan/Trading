@@ -1,0 +1,13 @@
+test_candles (test_engine.Tests.test_candles) ... ok
+test_classify (test_engine.Tests.test_classify) ... ok
+test_fill (test_engine.Tests.test_fill) ... ok
+test_reject (test_engine.Tests.test_reject) ... ok
+test_cache (test_turbo.TurboTests.test_cache) ... ok
+test_no_cross_session (test_turbo.TurboTests.test_no_cross_session) ... ok
+test_preview (test_turbo.TurboTests.test_preview) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.033s
+
+OK
+Synthetic 20ms loader, 100 reads: 1 loader call, 99 hits; cold 20.183 ms; warm median 0.0013 ms. Not network or browser measurements.
