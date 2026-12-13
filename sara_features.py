@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
+from instruments import cash_pool
 
 
 def backtest(frame, fast, slow, capital, fee):
@@ -22,16 +23,24 @@ def render(page, master, quote, history, go_page, tr):
     s=st.session_state
     def title(a,b):
         st.subheader(tr(a)); st.caption(b)
-    def universe():
-        if master.empty: return ['RELIANCE','TCS','INFY','SBIN','NIFTY']
-        f=master[master.segment.eq('CASH') & master.exchange.eq('NSE')]
-        return sorted(set(f.trading_symbol.astype(str))) or ['RELIANCE']
+    def universe(tradable=False):
+        f=cash_pool(master, tradable)
+        if f.empty: return []
+        f=f[f.exchange.eq('NSE')]
+        keys=sorted(set(f.trading_symbol.astype(str)))
+        return [x for x in ['NIFTY','BANKNIFTY','INDIAVIX'] if x in keys]+[x for x in keys if x not in ['NIFTY','BANKNIFTY','INDIAVIX']]
+    def label(k):
+        if master.empty: return k
+        f=master[(master.exchange=='NSE') & (master.trading_symbol==k)]
+        return f'{k} · {f.iloc[0]["name"]}' if not f.empty else k
     def symbol(key):
-        u=universe(); return st.selectbox(tr('Instrument'),u,index=u.index('RELIANCE') if 'RELIANCE' in u else 0,key=key)
+        u=universe()
+        if not u: st.warning('No classified instruments available'); st.stop()
+        return st.selectbox(tr('Instrument'),u,index=u.index('RELIANCE') if 'RELIANCE' in u else 0,key=key,format_func=label)
     def chart(df, kind='Line', indicators=False, level=0):
         fig=go.Figure()
         if kind=='Candles': fig.add_candlestick(x=df.index,open=df.open,high=df.high,low=df.low,close=df.close,increasing_line_color='#2dd4bf',decreasing_line_color='#fb7185')
-        else: fig.add_scatter(x=df.index,y=df.close,line_color='#a78bfa',name='Close')
+        else: fig.add_scatter(x=df.index,y=df.close,line_color='#7047eb',name='Close')
         if indicators:
             for n in (9,21): fig.add_scatter(x=df.index,y=df.close.ewm(span=n,adjust=False).mean(),name=f'EMA {n}')
             avg=df.close.rolling(20).mean(); sd=df.close.rolling(20).std()
@@ -40,18 +49,37 @@ def render(page, master, quote, history, go_page, tr):
         fig.update_layout(template='plotly_white',paper_bgcolor='#ffffff',plot_bgcolor='#ffffff',height=330,margin=dict(l=10,r=10,t=10,b=10),xaxis_rangeslider_visible=False,dragmode='pan')
         st.plotly_chart(fig,use_container_width=True,config={'modeBarButtonsToAdd':['drawline','drawrect','eraseshape'],'displaylogo':False})
     if page=='Home':
-        title('Home','Your personal market workspace · quotes are fetched on demand.')
-        for col,p in zip(st.columns(4),['Explore','Stock details','Portfolio','Academy']):
-            if col.button(tr(p),use_container_width=True): go_page(p)
-        if st.button('Load market snapshot'):
+        title('Welcome to SARA TRADE','Research · Analyse · Practise · Build strategies')
+        if '_s3_home' not in s or st.button('Refresh market snapshot', key='ultimate_refresh'):
             s['_s3_home']={}
-            for k in ['NIFTY','BANKNIFTY','BSE:SENSEX']:
+            for k in ['NIFTY','BANKNIFTY','BSE:SENSEX','INDIAVIX']:
                 try: s['_s3_home'][k]=quote(k)
                 except Exception: pass
-        for col,k in zip(st.columns(3),['NIFTY','BANKNIFTY','BSE:SENSEX']):
-            q=s.get('_s3_home',{}).get(k,{})
+        for col,k in zip(st.columns(4),['NIFTY','BANKNIFTY','BSE:SENSEX','INDIAVIX']):
+            q=s['_s3_home'].get(k,{})
             col.metric(k,q.get('last_price','—'),q.get('day_change_perc'))
-        st.info('New to trading? Start with Academy and Paper trading. No virtual order reaches Groww.')
+        left,right=st.columns([3,1],gap='medium')
+        with left:
+            with st.container(border=True):
+                a,b=st.columns([3,1]); a.markdown('**Market overview**'); interval=b.selectbox('Interval',['5m','15m','1h','1d'],key='ultimate_home_interval')
+                k=st.selectbox('Instrument',universe(),key='ultimate_home_symbol',format_func=label)
+                try: chart(history(k,interval),'Candles',True)
+                except Exception: st.info('Historical candles unavailable for this selection.')
+        with right:
+            with st.container(border=True):
+                st.markdown('**Market snapshot**')
+                st.caption('On-demand broker quotes · not a streaming panel')
+                for k,q in s['_s3_home'].items(): st.write(k, q.get('last_price','—'))
+                st.markdown('**Quick actions**')
+                for p in ['Explore','Stock details','Watchlists','Market charts']:
+                    if st.button(tr(p),key='ultimate_home_'+p,use_container_width=True): go_page(p)
+        a,b=st.columns(2)
+        with a:
+            with st.container(border=True):
+                st.markdown('**Practice safely**'); st.caption('Switch to Practice to use virtual money. No orders reach Groww.')
+        with b:
+            with st.container(border=True):
+                st.markdown('**Research centre**'); st.caption('Switch to Strategies for historical downloads and backtesting.')
     elif page=='Stock details':
         title('Stock details','Price history, technical overlays and broker quote.')
         k=symbol('s3_stock'); a,b,c=st.columns(3); interval=a.selectbox('Interval',['1d','5m','15m','1h']); kind=b.radio('Chart',['Line','Candles'],horizontal=True); ind=c.checkbox('EMA + Bollinger bands')
@@ -60,12 +88,12 @@ def render(page, master, quote, history, go_page, tr):
             df=history(k,interval); q=quote(k); st.metric(k,q.get('last_price','—'),q.get('day_change_perc')); chart(df,kind,ind,level)
         except Exception: st.warning('Price data unavailable. Check broker access and interval.')
         a,b=st.columns(2)
-        if a.button('Review buy / sell'): go_page('Place order',k)
-        if b.button('Practise trade'): go_page('Paper trading')
+        a.caption('Live orders are available only in Live trading workspace.')
+        b.caption('Switch to Practice for virtual orders.')
         st.caption('Company financials, news and shareholding require a separate licensed data source.')
     elif page=='Explore':
         title('Explore','Screen a selected basket using actual broker quotes; not an exchange-wide scan.')
-        picks=st.multiselect('Instruments (up to 12)',universe(),default=[x for x in ['RELIANCE','TCS','INFY','SBIN'] if x in universe()],max_selections=12)
+        picks=st.multiselect('Instruments (up to 12)',universe(),default=[x for x in ['RELIANCE','TCS','INFY','SBIN'] if x in universe()],max_selections=12,format_func=label)
         if st.button('Scan selected instruments'):
             rows=[]
             for k in picks:
@@ -80,9 +108,9 @@ def render(page, master, quote, history, go_page, tr):
                 f['Size']=1; st.plotly_chart(px.treemap(f,path=['Symbol'],values='Size',color='Change %',color_continuous_scale='RdYlGn',color_continuous_midpoint=0).update_layout(height=280,margin=dict(l=0,r=0,t=0,b=0)),use_container_width=True); st.dataframe(f.drop(columns='Size').sort_values('Change %',ascending=False),height=180,hide_index=True)
     elif page=='Multi-chart':
         title('Multi-chart','Compare two or four instruments using historical candles.')
-        n=st.radio('Panels',[2,4],horizontal=True); picks=st.multiselect('Symbols',universe(),max_selections=n)
+        n=st.radio('Panels',[2,4],horizontal=True); picks=st.multiselect('Symbols',universe(),default=universe()[:n],max_selections=n,format_func=label,key=f'multi_{n}')
         if st.button('Load charts'): s['_s3_multi']=picks
-        for i,k in enumerate(s.get('_s3_multi',[])[:n]):
+        for i,k in enumerate(s.get('_s3_multi',picks)[:n]):
             if i%2==0: cols=st.columns(2)
             with cols[i%2]:
                 st.write(k)
@@ -97,16 +125,25 @@ def render(page, master, quote, history, go_page, tr):
     elif page=='Paper trading':
         title('Paper trading','Session-only virtual cash equity simulation. No live orders.')
         cash=s.setdefault('_s3_cash',100000.); holdings=s.setdefault('_s3_holdings',{}); log=s.setdefault('_s3_trades',[])
-        st.metric('Virtual cash',f'₹{cash:,.2f}'); k=st.selectbox('Stock', [x for x in universe() if x not in {'NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY','NIFTYNXT50','INDIAVIX'} and (master.empty or not master.loc[master.trading_symbol.eq(x),'instrument_type'].astype(str).str.contains('INDEX|IDX',case=False).any())]); side=st.radio('Action',['Buy','Sell'],horizontal=True); qty=st.number_input('Shares',min_value=1,max_value=100000,value=1)
-        if st.button('Simulate at latest available quote'):
+        st.metric('Virtual cash',f'₹{cash:,.2f}'); k=st.selectbox('Stock',universe(True),format_func=label); side=st.radio('Action',['Buy','Sell'],horizontal=True); qty=st.number_input('Shares',min_value=1,max_value=100000,value=1)
+        a,b=st.columns(2); fee=a.number_input('Estimated fee per side (%)',0.,5.,0.05,key='paper_fee')/100; slip=b.number_input('Slippage (%)',0.,5.,0.05,key='paper_slip')/100
+        if k is not None:
+            live=st.fragment(run_every=1.0)
+            @live
+            def paper_price():
+                try:
+                    q=quote(k); st.metric('Latest quote',f"₹{q['last_price']:,.2f}"); st.caption(f"{q['source']} · quote age {q['age']:.1f}s")
+                except Exception: st.caption('Waiting for fresh timestamped quote; simulated fills blocked.')
+            paper_price()
+        if st.button('Simulate at latest available quote',disabled=k is None):
             try:
-                p=float(quote(k)['last_price']); cost=p*qty
+                p=float(quote(k)['last_price'])*(1+slip if side=='Buy' else 1-slip); cost=p*qty*(1+fee if side=='Buy' else 1-fee)
                 if not np.isfinite(p) or p<=0: raise ValueError()
                 if (side=='Buy' and cost>cash) or (side=='Sell' and qty>holdings.get(k,0)): st.error('Insufficient virtual cash or shares.')
                 else:
-                    sign=1 if side=='Buy' else -1; s['_s3_cash']=cash-sign*cost; holdings[k]=holdings.get(k,0)+sign*qty; log.append({'Symbol':k,'Side':side,'Qty':qty,'Price':p,'Time':str(pd.Timestamp.now(tz='Asia/Kolkata'))}); st.rerun()
+                    sign=1 if side=='Buy' else -1; s['_s3_cash']=cash-sign*cost; holdings[k]=holdings.get(k,0)+sign*qty; log.append({'Symbol':k,'Side':side,'Qty':qty,'Price':p,'Fee':p*qty*fee,'Time':str(pd.Timestamp.now(tz='Asia/Kolkata'))}); st.rerun()
             except Exception: st.error('Quote unavailable; no simulated fill.')
-        st.dataframe(pd.DataFrame(list(holdings.items()),columns=['Symbol','Shares']),height=140); st.caption('Latest quote is not a guaranteed executable price. Fees and slippage excluded.')
+        st.dataframe(pd.DataFrame(list(holdings.items()),columns=['Symbol','Shares']),height=140); st.dataframe(pd.DataFrame(log),height=160); st.download_button('Export simulated trades',pd.DataFrame(log).to_csv(index=False),'paper_trades.csv'); st.caption('Latest quote is not a guaranteed executable price. Configured estimated fees and slippage included. No actual broker order.')
     elif page=='Strategy Studio':
         title('Strategy Studio','EMA crossover research · long-only · next-open execution.')
         k=symbol('strategy_symbol'); a,b,c,d=st.columns(4); fast=a.number_input('Fast EMA',2,100,9); slow=b.number_input('Slow EMA',3,200,21); capital=c.number_input('Capital',1000,10000000,100000); fee=d.number_input('Cost per side (%)',0.,5.,0.15)

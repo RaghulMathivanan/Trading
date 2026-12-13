@@ -4,6 +4,7 @@ import numpy as np
 import streamlit as st
 import plotly.graph_objects as go
 from datetime import timedelta
+import time
 
 INTERVALS={'1minute':30,'2minute':30,'3minute':30,'5minute':30,'10minute':90,'15minute':90,'30minute':90,'1hour':180,'4hour':180,'1day':180,'1week':180,'1month':180}
 
@@ -32,6 +33,7 @@ def download(g,exchange,segment,symbol,start,end,interval):
             rows.extend(p['candles'])
         except Exception as e: errors.append(f'{cursor.date()} to {stop.date()}: {str(e)[:180]}'); break
         cursor=stop
+        time.sleep(0.3)
     return normalize(rows),errors
 
 def simulate(f,capital,qty,stop,target,fee,slippage,fast,slow,side,rule):
@@ -77,12 +79,20 @@ def render(page,g):
             else: contracts=[]
         else: contracts=[]
         symbol=st.selectbox('Historical contract',contracts) if contracts else st.text_input('Exact Groww symbol',f'{ex}-{underlying}' if seg=='CASH' else '')
-        a,b,c=st.columns(3); start=a.date_input('From',pd.Timestamp.today().date()-timedelta(days=7),min_value=pd.Timestamp('2020-01-01').date()); end=b.date_input('To',pd.Timestamp.today().date(),max_value=pd.Timestamp.today().date()); interval=c.selectbox('Interval',list(INTERVALS),index=3)
+        a,b,c=st.columns(3); start=a.date_input('From',pd.Timestamp.today().date()-timedelta(days=30),min_value=pd.Timestamp('2020-01-01').date()); end=b.date_input('To',pd.Timestamp.today().date(),max_value=pd.Timestamp.today().date()); interval=c.selectbox('Interval',list(INTERVALS),index=3)
         if st.button('Download history',type='primary'):
             if not symbol or start>end: st.error('Enter a valid symbol and date range.')
             else:
                 with st.spinner('Fetching historical batches…'):
                     f,errors=download(g,ex,seg,symbol,start,end,interval); s['rp_data']=(symbol,interval,f,errors); s.pop('rp_result',None)
+        uploaded=st.file_uploader('Import previously downloaded OHLCV CSV',type=['csv'])
+        if uploaded is not None and st.button('Load CSV for research'):
+            try:
+                f=pd.read_csv(uploaded); f['time']=pd.to_datetime(f['time'],errors='raise'); f=f.set_index('time').sort_index(); f=f[~f.index.duplicated(keep='last')]
+                for col in ['open','high','low','close']: f[col]=pd.to_numeric(f[col],errors='raise')
+                if f.empty or not np.isfinite(f[['open','high','low','close']]).all().all(): raise ValueError('Invalid OHLC data')
+                s['rp_data']=(uploaded.name,'Imported',f,['Imported data: coverage and provenance not independently verified']); s.pop('rp_result',None)
+            except Exception as e: st.error(str(e))
         if 'rp_data' in s:
             sym,iv,f,errors=s['rp_data']; st.caption(f'{sym} · {iv} · {len(f):,} rows · {f.index.min()} — {f.index.max()}')
             for e in errors: st.warning(e)
