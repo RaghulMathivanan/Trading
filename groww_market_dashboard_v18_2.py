@@ -28,13 +28,13 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Sara Trade | Groww Terminal", page_icon="📈", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="SARA TRADE Ultimate", page_icon="📈", layout="wide", initial_sidebar_state="expanded")
 
 GREEN, RED, GREY = "#00b386", "#eb5b3c", "#9aa0a6"
 OHLCV = ["open", "high", "low", "close", "volume"]   # volume is optional in the chart
 
 # ───────────────────────── Settings ─────────────────────────
-UI_REFRESH_SECONDS = 1.0       # server-side read of the already-open Groww stream
+UI_REFRESH_SECONDS = 0.5       # server-side read of the already-open Groww stream
 REST_FALLBACK_SECONDS = 3.0    # REST polling only when the stream has no tick
 CANDLE_RELOAD_SECONDS = 60     # historical candle refresh interval
 CACHE_VERSION = "v10"           # v18: separate email-auth user namespaces from broker-account cache
@@ -491,6 +491,8 @@ def live_feed():
     feed = st.session_state.get("_groww_live_feed")
     client = groww_client()
     if feed is None or feed.client is not client:
+        if feed is not None:
+            feed.stop()
         feed = LiveFeed(client)
         st.session_state["_groww_live_feed"] = feed
     return feed
@@ -1195,8 +1197,10 @@ def load_instrument_master():
     return frame.reset_index(drop=True)
 
 
+from instruments import cash_pool
+
 def _market_cash_universe(master):
-    frame = master[master.segment.eq("CASH")].copy()
+    frame = cash_pool(master)
     if frame.empty:
         return frame
     # Prefer EQ series where the same trading symbol is represented more than once.
@@ -1222,7 +1226,7 @@ st.markdown("""<style>
 .stApp {background: radial-gradient(ellipse at top right,#e0efff,transparent 55%),linear-gradient(125deg,#eae5fa,#f5f2f8 65%);}
 [data-testid="stSidebar"] {background:#f4f2fa;border-right:1px solid #dedbea;}
 [data-testid="stHeader"] {background:transparent;}
-.block-container {max-width:1500px;padding:2rem 1.5rem .7rem;}
+.block-container {max-width:100%;padding:2.5rem 1.5rem .7rem;}
 [data-testid="stVerticalBlock"] {gap:.55rem;}
 .sara-brand {font-size:1.3rem;font-weight:850;color:#30216a;letter-spacing:.08em;}
 .sara-kicker,.workspace-kicker {font-size:.68rem;color:#7262a8;letter-spacing:.12em;font-weight:700;}
@@ -1239,7 +1243,7 @@ iframe[title*="chart_component"] {height:clamp(300px,calc(100dvh - 340px),700px)
 
 # ───────────────────────── Dashboard email/password login ─────────────────────────
 supabase_url, supabase_anon_key, auth_redirect_url = _supabase_auth_config()
-st.sidebar.markdown('<div class="sara-brand">◈ SARA TRADE</div><div class="sara-kicker">GROWW · TRADING TERMINAL</div>', unsafe_allow_html=True)
+st.sidebar.markdown('<div class="sara-brand">◈ SARA TRADE</div><div class="sara-kicker">ULTIMATE · PROFESSIONAL EDITION</div>', unsafe_allow_html=True)
 st.sidebar.caption("Personal trading workspace")
 if not supabase_url or not supabase_anon_key:
     st.title("Configure dashboard login")
@@ -1324,16 +1328,31 @@ lang = st.sidebar.selectbox("Language / மொழி", ["English", "தமிழ
 translations = {"Home":"முகப்பு", "Explore":"சந்தை", "Stock details":"பங்கு விவரம்", "Portfolio":"முதலீடுகள்", "Watchlists":"கண்காணிப்பு", "Academy":"கற்றல்", "Paper trading":"பயிற்சி வர்த்தகம்", "Orders":"ஆணைகள்", "Place order":"வர்த்தகம்", "Instrument":"பங்கு", "Journal":"குறிப்பேடு", "Assistant":"உதவி", "Strategy Studio":"உத்தி சோதனை"}
 def tr(x):
     return translations.get(x,x) if lang == "தமிழ்" else x
-base_pages = ["Home", "Explore", "Stock details", "Place order", "Orders", "Portfolio", "Watchlists", "Academy", "Paper trading", "Assistant", "Journal"]
-advanced = ["Historical data", "Backtest Lab", "Time Machine", "Weekly review", "Calculators", "Open interest", "Market charts", "F&O charts", "Option chain", "Payoff", "Multi-chart", "Commodities", "Strategy Studio"]
-pages = base_pages + (advanced if mode != "Beginner" else [])
-if st.session_state.get("_terminal_next_page"):
-    st.session_state["_terminal_page"] = st.session_state.pop("_terminal_next_page")
-if st.session_state.get("_terminal_page") not in pages:
-    st.session_state["_terminal_page"] = "Home"
-st.markdown('<div class="sara-top">◈ <b>SARA <span>TRADE</span></b><small> / PRO / RESEARCH WORKSPACE</small></div>', unsafe_allow_html=True)
-page = st.sidebar.radio("Workspace", pages, label_visibility="collapsed", key="_terminal_page", format_func=tr)
+base_pages = ["Home", "Explore", "Stock details", "Watchlists", "Academy", "Assistant"]
+advanced = ["Historical data", "Backtest Lab", "Time Machine", "Calculators", "Open interest", "Market charts", "F&O charts", "Option chain", "Payoff", "Multi-chart", "Commodities", "Strategy Studio"]
+work = st.sidebar.radio("Workspace", ["Research", "Practice", "Strategies", "Academy", "Live trading"], key="_sara_workspace")
+if work != "Live trading":
+    for k in ("pending_live_order", "prefill_order", "_prefill_order_applied"):
+        st.session_state.pop(k, None)
+    st.session_state.pop("_live_ack", None)
+pages = {"Research": ["Home", "Explore", "Stock details", "Watchlists", "Market charts"] + (["Multi-chart", "F&O charts", "Option chain", "Open interest", "Payoff", "Commodities"] if mode != "Beginner" else []), "Practice": ["Paper trading", "Time Machine", "Journal", "Weekly review", "Calculators"], "Strategies": ["Strategy Studio", "Historical data", "Backtest Lab", "Calculators"], "Academy": ["Academy", "Assistant", "Calculators"], "Live trading": ["Portfolio", "Orders", "Place order"]}[work]
+next_page = st.session_state.pop("_terminal_next_page", None)
+if next_page in pages: st.session_state["_terminal_page"] = next_page
+if st.session_state.get("_terminal_page") not in pages: st.session_state["_terminal_page"] = pages[0]
+st.markdown(f'<div class="sara-top">◈ <b>SARA TRADE</b><small> / {work.upper()}</small></div>', unsafe_allow_html=True)
+if work == "Live trading":
+    st.warning("LIVE ACCOUNT · Orders may use real money. Research and practice never submit orders.")
+    if not st.sidebar.checkbox("Enable live account workspace", key="_live_ack"):
+        st.session_state.pop("pending_live_order", None)
+        st.info("Enable the live workspace explicitly to access broker orders and holdings.")
+        st.stop()
+else:
+    st.caption("PRACTICE · Virtual money only" if work == "Practice" else "ANALYSIS & LEARNING · No live orders")
+page = st.sidebar.radio("Navigation", pages, key="_terminal_page", format_func=tr, label_visibility="collapsed")
 def sara_go(target, symbol=None):
+    if target not in pages:
+        st.info("Switch workspace using the sidebar to access this page.")
+        return
     if symbol:
         ex, sym = split_key(symbol)
         st.session_state["prefill_order"] = {"segment":"CASH", "exchange":ex, "trading_symbol":sym}
@@ -1357,14 +1376,10 @@ def render_market_charts_page():
         st.error("No CASH instruments were found in Groww's instrument master.")
         return
     exch_pick = st.sidebar.radio("Exchange", ["Both", "NSE", "BSE"], horizontal=True, key="chart_exchange")
-    type_pick = st.sidebar.radio("Instrument type", ["All", "Stocks", "Indices", "Other cash"], horizontal=False, key="chart_type")
+    type_pick = st.sidebar.radio("Instrument type", ["All", "Stocks", "Indices", "ETFs"], horizontal=False, key="chart_type")
     pool = uni if exch_pick == "Both" else uni[uni.exchange.eq(exch_pick)]
-    if type_pick == "Stocks":
-        pool = pool[~pool.key.isin(st.session_state.get("_groww_index_keys", set()))]
-    elif type_pick == "Indices":
-        pool = pool[pool.key.isin(st.session_state.get("_groww_index_keys", set()))]
-    elif type_pick == "Other cash":
-        pool = pool[~pool.key.isin(st.session_state.get("_groww_index_keys", set())) & ~pool.instrument_type.str.upper().isin(["EQ", "INDEX", "IDX"])]
+    if type_pick != "All":
+        pool = pool[pool.asset_category.eq(type_pick)]
     pool = pool.sort_values(["trading_symbol", "exchange"], key=lambda s: s.str.casefold(), kind="stable")
     labels = {}
     for row in pool.itertuples():
@@ -1421,7 +1436,7 @@ def render_market_charts_page():
                 st.info("Index is chart-only. Select a tradable stock or F&O contract to place orders.")
             else:
                 st.caption("Open the existing order ticket to choose Buy/Sell, quantity and review margin.")
-                if st.button("Review order", type="primary", use_container_width=True):
+                if work == "Live trading" and st.button("Review order", type="primary", use_container_width=True):
                     ex, sym = split_key(symbol)
                     st.session_state["prefill_order"] = {"segment":"CASH", "exchange":ex, "trading_symbol":sym}
                     st.session_state["_terminal_next_page"] = "Place order"
@@ -1595,7 +1610,7 @@ def render_fno_charts_page():
     load_days = None if rdays is None else max(ldays, rdays)
     _market_chart_refresh(symbol_key, interval, rng, rdays, load_days, False,
                           f"{row.get('name') or underlying} · {contract}", show_volume, "FNO")
-    if st.button("Open this contract in Place order", key="fno_chart_to_order"):
+    if work == "Live trading" and st.button("Open this contract in Place order", key="fno_chart_to_order"):
         st.session_state["prefill_order"] = {"segment": "FNO", "exchange": exchange, "trading_symbol": contract}
         st.session_state["_terminal_next_page"] = "Place order"
         st.rerun()
@@ -1690,7 +1705,7 @@ def render_option_chain_page():
                 available.append((f"{row['Strike']:g} {side} · {sym}", sym, int(row["Strike"]), side))
     if available:
         selected = st.selectbox("Option contract", [a[0] for a in available], key="chain_contract_select")
-        if st.button("Open this contract in Place order", key="chain_to_order"):
+        if work == "Live trading" and st.button("Open this contract in Place order", key="chain_to_order"):
             chosen = next(a for a in available if a[0] == selected)
             st.session_state["prefill_order"] = {"segment": "FNO", "exchange": exchange, "trading_symbol": chosen[1]}
             st.session_state["_terminal_next_page"] = "Place order"
@@ -1720,6 +1735,8 @@ def _order_constants(g):
 
 
 def render_place_order_page():
+    if work != "Live trading" or not st.session_state.get("_live_ack"):
+        st.stop()
     workspace_header('04 / EXECUTION', 'Trade ticket', 'Build an order, review margin and explicitly confirm execution.')
     g = groww_client()
     available_segments = profile.get("active_segments") or []
@@ -1741,7 +1758,7 @@ def render_place_order_page():
         st.session_state["trade_segment"] = default_seg
     filters = st.columns(2)
     segment = filters[0].radio("Segment", seg_options, horizontal=True, key="trade_segment")
-    inst = master[master.segment.eq(segment)].copy()
+    inst = cash_pool(master, tradable=True) if segment == "CASH" else master[master.segment.eq(segment)].copy()
     exchange_allowed = {
         "NSE": bool(profile.get("nse_enabled", False)),
         "BSE": bool(profile.get("bse_enabled", False)),
@@ -2125,7 +2142,10 @@ def render_watchlists_page():
         return
     if "_user_watchlist" not in st.session_state:
         st.session_state["_user_watchlist"] = []
-    choices = master[master.segment.eq("CASH")].copy()
+    choices = cash_pool(master)
+    if choices.empty:
+        st.info("No classified instruments available.")
+        return
     choices["label"] = choices.exchange + " · " + choices.trading_symbol + " — " + choices.name
     choices = choices.drop_duplicates("label").sort_values("label")
     search_col, action_col = st.columns([4, 1], vertical_alignment="bottom")
@@ -2192,4 +2212,13 @@ elif page in ("Historical data", "Backtest Lab", "Time Machine", "Weekly review"
     from research import render as render_research
     render_research(page, groww_client())
 else:
-    render_sara3(page, master, lambda k: quote_with_client(groww_client(), k), sara_history, sara_go, tr)
+    def research_quote(k):
+        if page == "Paper trading":
+            from freshness import age_seconds
+            q = live_feed().get(k)
+            age = age_seconds(q.get("last_trade_time"))
+            if not q.get("ok") or age is None or age > 10:
+                raise ValueError("No fresh timestamped quote")
+            return {"last_price": q["price"], "source": q.get("source"), "age": age}
+        return quote_with_client(groww_client(), k)
+    render_sara3(page, master, research_quote, sara_history, sara_go, tr)

@@ -271,15 +271,19 @@
       const price = Number(q.price);
       const prev = q.prev_close ? Number(q.prev_close) : Number(cfg.prev_close || 0);
       paintPrice(price, prev, q.source === "stream" ? "Groww live feed" : "Groww quote · REST fallback");
-      applyTick(price, q.last_trade_time);
+      const raw = Number(q.last_trade_time);
+      const stamp = raw > 1e12 ? raw : raw > 1e9 ? raw * 1000 : Date.parse(q.last_trade_time);
+      const age = (Date.now() - stamp)/1000;
+      const fresh = Number.isFinite(age) && age >= 0 && age <= 10;
+      if (fresh) applyTick(price, stamp);
       const checked = new Date();
       const checkedText = checked.toLocaleTimeString("en-IN", {timeZone:"Asia/Kolkata",hour12:false});
       let traded = "";
       if (q.last_trade_time) {
-        const td = new Date(Number(q.last_trade_time));
+        const td = new Date(stamp);
         traded = ` · last trade ${td.toLocaleTimeString("en-IN", {timeZone:"Asia/Kolkata",hour12:false})} IST`;
       }
-      $("status").textContent = `Live · checked ${checkedText} IST${traded}`;
+      $("status").textContent = `${fresh ? (q.source === "stream" ? "Streaming" : "REST snapshot") : "Stale / timestamp unavailable"} · checked ${checkedText} IST${traded}${Number.isFinite(age) ? ` · quote age ${age.toFixed(1)}s` : ""}`;
     } else {
       paintPrice(Number(cfg.hist_last || 0), Number(cfg.prev_close || 0), "Historical close");
       $("status").textContent = q.info ? `Connecting to Groww live feed · ${q.info}` : "Connecting to Groww live feed…";
