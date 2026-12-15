@@ -1,0 +1,1 @@
+{"productName":"SARA TRADE","version":"7.0.0","identifier":"com.saratrade.ultra","build":{"beforeDevCommand":"npm run dev","devUrl":"http://localhost:5173","beforeBuildCommand":"npm run build","frontendDist":"../dist"},"app":{"windows":[{"title":"SARA TRADE","width":1280,"height":800}]},"bundle":{"active":false}}

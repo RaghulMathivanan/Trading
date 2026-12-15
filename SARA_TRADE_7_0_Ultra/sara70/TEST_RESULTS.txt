@@ -1,0 +1,4 @@
+8 API assertions passed (demo only)
+1000 warm in-process history cache calls: median 0.341 microseconds; p95 0.529 microseconds
+
+Frontend npm install timed out; TypeScript build, browser and native builds not run.

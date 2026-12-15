@@ -1,0 +1,17 @@
+test_invalid (test_algo60.AlgoTests.test_invalid) ... ok
+test_no_cash (test_algo60.AlgoTests.test_no_cash) ... ok
+test_no_future (test_algo60.AlgoTests.test_no_future) ... ok
+test_candles (test_engine.Tests.test_candles) ... ok
+test_classify (test_engine.Tests.test_classify) ... ok
+test_fill (test_engine.Tests.test_fill) ... ok
+test_reject (test_engine.Tests.test_reject) ... ok
+test_cache (test_turbo.TurboTests.test_cache) ... ok
+test_no_cross_session (test_turbo.TurboTests.test_no_cross_session) ... ok
+test_preview (test_turbo.TurboTests.test_preview) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.128s
+
+OK
+
+Python compile and JS syntax checks passed. Browser and broker integration not run.
