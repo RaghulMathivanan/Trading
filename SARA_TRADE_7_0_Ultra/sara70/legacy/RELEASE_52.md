@@ -1,0 +1,2 @@
+# 5.2 Advanced chart interaction
+Native Plotly retained to avoid external CDN failures. Scroll zoom, drag pan, crosshair spikes, drawing toolbar, reset, chart types, optional volume, log scale and expanded height on primary market charts. Research and replay charts receive shared interaction configuration. Stable primary chart keys and uirevision aim to retain viewport on refresh. No exact Groww chart engine, drag-to-order or tick streaming. Browser and authenticated API tests not performed. Deploy all files, retaining existing secrets and entry point.

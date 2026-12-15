@@ -1,0 +1,11 @@
+# SARA TRADE 6.0 — deployment and scope
+Extract all files into the repository root (including hidden .streamlit and chart_component). Keep existing Streamlit Secrets; do not upload credentials. Main file: groww_market_dashboard_v18_2.py. Run `pip install -r requirements.txt`, then `streamlit run groww_market_dashboard_v18_2.py`. Reboot Cloud after commit. Sidebar starts collapsed; open it to connect Groww or choose Plotly fallback if CDN is blocked. Existing Supabase OTP configuration remains unchanged.
+
+## Changes
+Horizontal workspace navigation; market snapshot cards with actual candles loaded on demand; chart-first live ticket with 70/30 columns, optional same-page option chain; Lightweight Charts 4.2 component with fit/latest/log/fullscreen controls and stable key; unchanged history skips setData, last-bar changes use update. History cache 30 seconds, quote fragment 2 seconds. Existing research, manual paper and confirmed manual live orders retained. CSV NAV research and EMA historical automatic paper simulation with next-open signals, fees, slippage, stop-first exits and daily loss threshold. No automated live order code added. Daily loss threshold is not a guaranteed loss cap. Cash session corrected to 09:15–15:30 IST.
+
+## Limitations
+Streamlit not installed in build environment; authenticated integration and browser rendering not verified. CDN download blocked by DNS; component uses existing pinned CDN URL, Plotly fallback available. Fullscreen depends on iframe/browser permission. Full history payload still serialized on refresh; browser updates are incremental only for unchanged prefix. Market cards are snapshots, not streaming. Option chain uses existing on-demand API, not live ladder. Commodity API unsupported in inherited implementation; no MCX execution. Mutual funds CSV research only. No continuous worker, scheduler, multi-leg automated execution, persistent paper account, full drawing suite, complete chart-based order management or exact Groww UI. No measured browser/network latency. Existing features not all regression tested. Test in separate deployment and paper mode first.
+
+## Tests
+`python -m unittest discover -s tests -v`; `python -m compileall -q .`. See TEST_RESULTS_60.txt. JavaScript syntax checked with Node. No browser test claim.
